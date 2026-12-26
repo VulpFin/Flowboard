@@ -35,12 +35,12 @@ def support_page(request: Request, from_page: Optional[str] = None, user: Option
 
 
 @router.post("/support", dependencies=[Depends(deps.csrf_protect)])
-def support_send(request: Request, email: str = Form(""), category: str = Form("other"), message: str = Form(""), from_page: str = Form(""), website: str = Form(""), user: Optional[User] = Depends(deps.get_current_user_optional), db: Session = Depends(get_db)):
+def support_send(request: Request, email: str = Form(""), category: str = Form("other"), message: str = Form(""), from_page: str = Form(""), website: str = Form(""), company: str = Form(""), user: Optional[User] = Depends(deps.get_current_user_optional), db: Session = Depends(get_db)):
     try:
         note = support_service.submit(
             user=user, email=email, category=category, message=message,
             page=from_page, user_agent=request.headers.get("user-agent", ""),
-            client_ip=_client_ip(request), honeypot=website,
+            client_ip=_client_ip(request), honeypot=website, company=company,
         )
     except support_service.SupportError as exc:
         return deps.render(request, "support.html", {

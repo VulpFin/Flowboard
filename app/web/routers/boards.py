@@ -65,6 +65,7 @@ def board_view(request: Request, board: Board = Depends(deps.current_board), use
         "has_google_calendar": any(conn.provider == "google" for conn in cal_links.list_connections(db, user)),
         "board_settings": board_service.board_settings(board),
         "members": members, "member_names": {m["id"]: m["name"] for m in members},
+        "recent_done": task_service.recently_completed(db, board),
     }, db=db)
 
 

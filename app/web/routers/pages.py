@@ -81,11 +81,42 @@ def robots_txt():
 @router.get("/sitemap.xml", include_in_schema=False)
 def sitemap_xml():
     urls = "".join(
-        f"<url><loc>{settings.absolute_url('/' if name == 'home' else '/' + name)}</loc></url>"
+        f"<url><loc>{settings.absolute_url('/' if name == 'home' else '/' + name.replace('_', '-'))}</loc></url>"
         for name in SEO_PAGES
     )
     body = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'
     return Response(body, media_type="application/xml")
+
+
+# Product-tour slides on the public home page.  Images live in app/static/demo/
+# and are screenshots of a local demo account with sample data only.
+TOUR_SLIDES = [
+    {"title": "Create a board", "blurb": "A space for each project or part of life.", "route": "/boards", "frames": [
+        {"img": "s1f1", "alt": "The New board form filled in with the name Weekend trip, an emoji, and a short description.", "caption": "Name the board and pick an icon and colour."},
+        {"img": "s1f2", "alt": "The boards page listing Personal, Launch week and the new Weekend trip board.", "caption": "It appears next to your other boards, ready for tasks."},
+    ]},
+    {"title": "Add tasks", "blurb": "Estimate effort, importance, energy and dates.", "route": "/boards/launch-week", "frames": [
+        {"img": "s2f1", "alt": "The Add task form with a title, 40 minute estimate, importance 4, a due date and medium energy.", "caption": "Describe the task, its estimate, importance, energy and due date."},
+        {"img": "s2f2", "alt": "A board column listing five launch tasks with estimates, importance and due dates.", "caption": "Tasks land on the board with the details that drive planning."},
+    ]},
+    {"title": "Plan your day", "blurb": "Fit work to the time you actually have.", "route": "/boards/launch-week", "frames": [
+        {"img": "s3f1", "alt": "The Best path forward result listing five tasks in suggested order within a 480 minute window.", "caption": "Press Plan for a suggested order within your time window."},
+        {"img": "s3f2", "alt": "A day-by-day schedule with tasks placed against each day's capacity.", "caption": "Or schedule across days within your daily limits."},
+    ]},
+    {"title": "Link an AI provider", "blurb": "Bring your own key. Choose the provider.", "route": "/settings/ai-providers", "frames": [
+        {"img": "s4f1", "alt": "The AI providers table showing a connected provider and other providers available to add.", "caption": "Pick from the supported providers."},
+        {"img": "s4f2", "alt": "A provider form with the API key field masked and an optional label.", "caption": "Paste your own key. It is encrypted at rest and never shown again."},
+        {"img": "s4f3", "alt": "A provider status panel showing a valid connection and a list of available models.", "caption": "Test the connection and choose a default model."},
+    ]},
+    {"title": "Review AI proposals", "blurb": "The assistant suggests. You decide.", "route": "/boards/launch-week", "frames": [
+        {"img": "s5f1", "alt": "The assistant panel with a plain-language request typed in.", "caption": "Ask the assistant in plain language."},
+        {"img": "s5f2", "alt": "A proposed change set with checkboxes for two new tasks and one update, plus Apply selected and Reject buttons.", "caption": "Review each proposed change. Nothing applies until you approve."},
+    ]},
+    {"title": "Add to a calendar", "blurb": "Optional Google Calendar or Microsoft 365.", "route": "/settings/calendars", "frames": [
+        {"img": "s6f1", "alt": "The Calendars and integrations page with a connected account and a target calendar selector.", "caption": "If you choose to connect a calendar, pick where events go."},
+        {"img": "s6f2", "alt": "An expanded task card with a calendar picker and a + Calendar button.", "caption": "Add a dated task to that calendar. Flowboard keeps the event updated."},
+    ]},
+]
 
 
 def _integration_context() -> Dict[str, Any]:
@@ -113,7 +144,7 @@ def _integration_context() -> Dict[str, Any]:
 def home(request: Request, user: Optional[User] = Depends(deps.get_current_user_optional), db: Session = Depends(get_db)):
     """Public product page for visitors; practical landing page for members."""
     if user is None:
-        return _page(request, "home", _integration_context())
+        return _page(request, "home", {**_integration_context(), "tour_slides": TOUR_SLIDES})
     default_board = auth_service.ensure_default_board(db, user)
     boards = board_service.list_boards_for_user(db, user)
     counts = {

@@ -41,6 +41,49 @@
   </div>
 </section>
 
+<section class="demo-tour" id="tour" aria-labelledby="tour-title" aria-roledescription="carousel" data-demo-tour>
+  <div class="demo-head">
+    <p class="eyebrow">See it in action</p>
+    <h2 id="tour-title">A quick tour</h2>
+    <p class="muted">Screens below use sample data, not a real account. Calendar and AI connections are optional and stay under your control.</p>
+  </div>
+  <div class="demo-layout">
+    <div class="demo-tabs" role="tablist" aria-label="Tour topics" aria-orientation="vertical">
+      {% for slide in tour_slides %}
+      <button type="button" class="demo-tab{% if loop.first %} is-active{% endif %}" role="tab" id="tour-tab-{{ loop.index }}" aria-controls="tour-panel-{{ loop.index }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ '0' if loop.first else '-1' }}" data-slide="{{ loop.index0 }}">
+        <span class="demo-num">{{ loop.index }}</span>
+        <span class="demo-tab-text"><strong>{{ slide.title }}</strong><small>{{ slide.blurb }}</small></span>
+        <span class="demo-bar" aria-hidden="true"><i></i></span>
+      </button>
+      {% endfor %}
+    </div>
+    <div class="demo-stage">
+      {% for slide in tour_slides %}
+      {% set sidx = loop.index %}
+      <figure class="demo-slide{% if loop.first %} is-active{% endif %}" role="tabpanel" id="tour-panel-{{ sidx }}" aria-labelledby="tour-tab-{{ sidx }}" data-frames="{{ slide.frames|length }}">
+        <div class="demo-window">
+          <div class="demo-chrome" aria-hidden="true"><span></span><span></span><span></span><em>{{ slide.route }} · sample data</em></div>
+          <div class="demo-shots">
+            {% for fr in slide.frames %}
+            <img class="demo-shot{% if loop.first %} is-active{% endif %}" src="/static/demo/{{ fr.img }}.webp?v={{ app_version }}" width="1500" height="930" alt="{{ fr.alt }}" {% if sidx > 1 or not loop.first %}loading="lazy"{% endif %} decoding="async">
+            {% endfor %}
+          </div>
+        </div>
+        <figcaption class="demo-caption">
+          {% for fr in slide.frames %}<span class="demo-step{% if loop.first %} is-active{% endif %}"><b>Step {{ loop.index }} of {{ slide.frames|length }}</b> {{ fr.caption }}</span>{% endfor %}
+        </figcaption>
+      </figure>
+      {% endfor %}
+      <div class="demo-controls" hidden>
+        <button type="button" class="demo-btn" data-demo="prev" aria-label="Previous step">‹ Back</button>
+        <button type="button" class="demo-btn" data-demo="toggle" aria-pressed="false">Pause</button>
+        <button type="button" class="demo-btn" data-demo="next" aria-label="Next step">Next ›</button>
+        <span class="demo-dots" aria-hidden="true"></span>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section class="home-band home-privacy">
   <div>
     <h2>Privacy and control</h2>
@@ -51,4 +94,5 @@
     <a class="btn" href="/third-party-services">Integration details</a>
   </div>
 </section>
+<script src="/static/demo-tour.js?v={{ app_version }}" defer></script>
 {% endblock %}

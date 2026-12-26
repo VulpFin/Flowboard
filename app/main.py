@@ -105,6 +105,8 @@ def create_app() -> FastAPI:
 
         app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
     app.add_middleware(SecurityHeadersMiddleware)
+    from . import ads_attribution  # inert unless FLOWBOARD_ADS_URL/TOKEN are set
+    ads_attribution.install(app)
     app.add_middleware(HeadAsGetMiddleware)
     if not settings.is_dev:
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)

@@ -253,3 +253,50 @@ button.mini, input.mini, select.mini { font-size: .78rem; padding: .15rem .45rem
 .home-hero{padding:4.5rem 0 3rem;max-width:52rem}.eyebrow{color:var(--accent);font-size:.85rem;font-weight:700;text-transform:uppercase;margin:0 0 .4rem}.home-hero h1,.dashboard-head h1{font-size:2.6rem;line-height:1.08;margin:.1rem 0 .8rem}.lead{font-size:1.2rem;line-height:1.6;color:#cfe7ff;max-width:46rem}.home-actions{margin-top:1.3rem}.home-band{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;border-top:1px solid var(--line);padding:1.5rem 0}.home-band h2{font-size:1.1rem}.home-band p{line-height:1.6;color:var(--muted)}.home-split{grid-template-columns:repeat(2,minmax(0,1fr))}.home-privacy{grid-template-columns:minmax(0,1fr) auto;align-items:center}.dashboard-head{display:flex;gap:1rem;justify-content:space-between;align-items:end;flex-wrap:wrap;margin:1rem 0 1.5rem}.dashboard-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}.dashboard-list li{display:flex;gap:.75rem;justify-content:space-between;border-bottom:1px solid var(--line);padding:.55rem 0}.dashboard-list li:last-child{border-bottom:0}
 
 @media (max-width:700px){.publicnav{margin-left:0;width:100%;order:3}.home-hero{padding:2.5rem 0 1.75rem}.home-hero h1,.dashboard-head h1{font-size:2rem}.home-band,.home-split,.home-privacy,.dashboard-grid{grid-template-columns:1fr}.home-privacy .home-actions{margin-top:0}}
+
+/* ---- home page product tour ------------------------------------------- */
+.demo-tour{scroll-margin-top:5rem;border-top:1px solid var(--line);padding:2rem 0}
+.demo-head{max-width:46rem;margin-bottom:1.25rem}.demo-head h2{font-size:1.6rem;margin:.1rem 0 .4rem}
+.demo-layout{display:grid;grid-template-columns:minmax(15rem,20rem) minmax(0,1fr);gap:1.5rem;align-items:start}
+.demo-tabs{display:flex;flex-direction:column;gap:.5rem}
+.demo-tab{position:relative;display:flex;gap:.75rem;align-items:flex-start;text-align:left;width:100%;padding:.7rem .8rem .85rem;border-radius:.8rem;border:1px solid var(--line);background:var(--panel);color:var(--text);overflow:hidden}
+.demo-tab:hover{background:var(--card)}
+.demo-tab:focus-visible,.demo-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.demo-tab.is-active{border-color:var(--accent);background:var(--card)}
+.demo-num{flex:none;display:inline-grid;place-items:center;width:1.7rem;height:1.7rem;border-radius:50%;background:#1c2350;border:1px solid var(--line);font-size:.85rem;font-weight:700}
+.demo-tab.is-active .demo-num{background:var(--accent);color:#06181a;border-color:transparent}
+.demo-tab-text{display:flex;flex-direction:column;gap:.15rem;min-width:0}.demo-tab-text strong{font-size:1rem}.demo-tab-text small{color:var(--muted);font-size:.85rem;line-height:1.4}
+.demo-bar{position:absolute;left:0;right:0;bottom:0;height:3px;background:transparent}.demo-bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s ease}
+.demo-stage{min-width:0}
+.demo-slide{margin:0;display:none}.demo-slide.is-active{display:block}
+.demo-window{border:1px solid var(--line);border-radius:.9rem;overflow:hidden;background:var(--ink);box-shadow:0 18px 50px rgba(0,0,0,.45)}
+.demo-chrome{display:flex;align-items:center;gap:.4rem;padding:.5rem .8rem;background:var(--panel);border-bottom:1px solid var(--line)}
+.demo-chrome span{width:.65rem;height:.65rem;border-radius:50%;background:#2a2f55}.demo-chrome em{margin-left:.6rem;font-style:normal;font-size:.8rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.demo-shots{position:relative;aspect-ratio:1500/930;background:var(--ink)}
+.demo-shot{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .45s ease}
+.demo-shot.is-active{opacity:1}
+.demo-caption{display:block;min-height:3.2rem;margin-top:.8rem;line-height:1.5}
+.demo-step{display:none;color:#cfe7ff}.demo-step.is-active{display:block}.demo-step b{color:var(--accent);margin-right:.35rem}
+.demo-controls{display:flex;align-items:center;gap:.5rem;margin-top:.5rem;flex-wrap:wrap}.demo-controls[hidden]{display:none}
+.demo-btn{padding:.4rem .75rem}
+.demo-dots{display:inline-flex;gap:.35rem;margin-left:auto}.demo-dots i{width:.5rem;height:.5rem;border-radius:50%;background:#2a2f55}.demo-dots i.is-active{background:var(--accent)}
+/* Without JavaScript every slide is shown in sequence, first frame only. */
+.demo-tour:not(.is-ready) .demo-tabs{display:none}.demo-tour:not(.is-ready) .demo-layout{grid-template-columns:1fr}
+.demo-tour:not(.is-ready) .demo-slide{display:block;margin-bottom:1.5rem}
+@media (max-width:900px){.demo-layout{grid-template-columns:1fr}.demo-tabs{flex-direction:row;overflow-x:auto;padding-bottom:.3rem;scroll-snap-type:x proximity}.demo-tab{flex:0 0 auto;width:auto;scroll-snap-align:start;align-items:center;padding:.5rem .75rem .65rem}.demo-tab-text small{display:none}}
+@media (prefers-reduced-motion:reduce){.demo-shot,.demo-bar i{transition:none}}
+
+
+/* Recently completed - the undo shelf at the foot of a board. Completed tasks
+   are filtered out of every column, so without this there is no way back from
+   an accidental Done once the reflection panel has gone. */
+.recentdone { margin-top: 18px; }
+.recentdone > summary { cursor: pointer; padding: 6px 0; }
+.recentdone-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.recentdone-list li { display: flex; align-items: center; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line, #d8ded9); }
+.recentdone-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: line-through; opacity: .72; }
+.recentdone-when { flex: 0 0 auto; }
+@media (max-width: 560px) {
+  .recentdone-list li { flex-wrap: wrap; gap: 6px; }
+  .recentdone-title { flex-basis: 100%; white-space: normal; }
+}

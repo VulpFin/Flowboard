@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import select
@@ -51,6 +52,26 @@ def record(db: Session, user: User, board: Board, task: Task, *, actual_min: Opt
     db.flush()
     refresh_profile(db, user)
     return r
+
+
+def discard_since(db: Session, task: Task, since: datetime) -> int:
+    """Drop the reflections saved for a completion that was undone, and rebuild
+    the calibration profile of whoever wrote them."""
+    rows = list(db.scalars(select(TaskReflection).where(TaskReflection.task_id == task.id).order_by(TaskReflection.created_at.desc())))
+    undone = [r for r in rows if r.created_at >= since]
+    if not undone:
+        return 0
+    if any(r.actual_min for r in undone):
+        task.last_actual_min = next((r.actual_min for r in rows if r.created_at < since and r.actual_min), None)
+    user_ids = {r.user_id for r in undone}
+    for r in undone:
+        db.delete(r)
+    db.flush()
+    for user_id in user_ids:
+        user = db.get(User, user_id)
+        if user is not None:
+            refresh_profile(db, user)
+    return len(undone)
 
 
 def list_for_user(db: Session, user: User, limit: int = 200) -> List[TaskReflection]:

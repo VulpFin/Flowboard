@@ -23,6 +23,7 @@
       <textarea name="message" rows="8" maxlength="{{ max_message }}" required placeholder="What you were doing, what you expected, and what happened instead. Exact error messages help a lot.">{{ sent_message or '' }}</textarea>
     </label>
     <label class="hp" aria-hidden="true">Leave this empty <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+    <label class="hp" aria-hidden="true">Company <input type="text" name="company" tabindex="-1" autocomplete="off"></label>
     <div class="row">
       <button type="submit" class="btn primary">Send message</button>
       <span class="muted small">Or email <a href="mailto:{{ support_email }}">{{ support_email }}</a> directly.</span>

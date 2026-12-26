@@ -29,7 +29,7 @@ def _board_partial(request: Request, db: Session, board: Board, extra: Optional[
     tasks = task_service.list_tasks(db, board, include_done=False)
     user = getattr(request.state, "user", None)
     members = board_service.member_list(db, board)
-    ctx = {"columns": task_service.as_columns(tasks), "stats": task_service.board_stats(task_service.list_tasks(db, board, include_done=True)), "cal_links": cal_links.links_for_board(db, board), "can_edit": True, "connections": cal_links.list_connections(db, user) if user else [], "members": members, "member_names": {m["id"]: m["name"] for m in members}}
+    ctx = {"columns": task_service.as_columns(tasks), "stats": task_service.board_stats(task_service.list_tasks(db, board, include_done=True)), "cal_links": cal_links.links_for_board(db, board), "can_edit": True, "connections": cal_links.list_connections(db, user) if user else [], "members": members, "member_names": {m["id"]: m["name"] for m in members}, "recent_done": task_service.recently_completed(db, board)}
     ctx.update(extra or {})
     return deps.render(request, "boards/_board.html", ctx)
 
@@ -99,6 +99,21 @@ def mark_done(request: Request, task_id: str, actual_min: Optional[str] = Form(N
     _after_change(db, board, t, user)
     if deps.is_htmx(request):
         return _board_partial(request, db, board, _reflect_ctx(user, t, actual_min=elapsed))
+    return deps.redirect(f"/boards/{board_service.ref_for(board, user)}/")
+
+
+@router.post("/tasks/{task_id}/undone", dependencies=[Depends(deps.csrf_protect)])
+def undo_done(request: Request, task_id: str, board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+    """Undo an accidental Done. Reopens the task and gives back the completion
+    that mark_done counted, so a mis-click does not skew calibration."""
+    t = task_service.get_task(db, board, task_id)
+    if t is None:
+        raise HTTPException(404, "Task not found")
+    title = t.title
+    task_service.undo_completion(db, board, t, actor_id=user.id)
+    _after_change(db, board, t, user)
+    if deps.is_htmx(request):
+        return _board_partial(request, db, board, {"reflect_task": None, "undone": True, "undone_title": title})
     return deps.redirect(f"/boards/{board_service.ref_for(board, user)}/")
 
 

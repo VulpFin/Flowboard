@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.6.8 — 2026-10-26
+
+* **Undo an accidental completion.** The reflection panel that appears after Done now carries an Undo button, and every board has a "Recently completed" shelf at the foot listing the last few closed tasks, each with its own Undo. Reopening this way also gives back the completion that Done counted, so a mis-click no longer inflates the calibration profile. Previously a completed task was filtered out of every column with no route back.
+* **`app.cli add-task`.** Agents and scripts on the host can add tasks through the same pipeline the web UI uses - validation, inferred contexts, dependency resolution and activity logging all apply. Agent-added tasks are owned by the board owner but flagged `ai_generated`, and the activity log records which agent added them.
+
+## 2.6.7 — 2026-10-08
+
+* **Optional ad-campaign attribution, off by default.** An operator can now enable a privacy-preserving way to see which advertising brought in new members. When it is enabled, arriving through a tracked link stores only the campaign number in a first-party cookie for 30 days, and creating an account then reports that number to the operator's own server as one signup. No user, device or IP identifier is stored or sent, no third-party tracking pixels are involved, and nothing happens unless both `FLOWBOARD_ADS_URL` and `FLOWBOARD_ADS_TOKEN` are configured, so self-hosted copies do nothing by default. The hosted flowboard.fyi has it enabled.
+
+## 2.6.6 — 2026-09-28
+
+* **Product tour on the home page.** A tabbed, auto-playing tour now sits between the integration sections and "Privacy and control": creating a board, adding tasks, planning a day, linking an AI provider, reviewing AI proposals, and adding a task to a calendar. It uses screenshots of a demo account with sample data only. Autoplay pauses on hover, focus, when off-screen, and never runs for visitors who prefer reduced motion; the tabs are keyboard-navigable, and without JavaScript the first frame of every topic is shown in order.
+
 ## 2.6.5 — 2026-09-27
 
 * **Shareable public sections.** Every heading on Flowboard's prose pages now receives a stable URL fragment and works as a link. Hover or focus a heading to reveal its link marker; opening or sharing that URL scrolls directly to the section.
