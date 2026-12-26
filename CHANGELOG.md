@@ -4,6 +4,8 @@
 
 * **Safer CalDAV sign-in.** Flowboard now sends a CalDAV login only to the server you entered. If that server points to a different one, the connection stops with an explanation instead of passing the login along.
 * **More accurate CalDAV busy time.** Moved or cancelled dates of a repeating event no longer keep the original time blocked, events with no end time no longer block a whole day, and planning ranges longer than 31 days now include the calendar. Repeating events that take too long to work out can no longer hang a request.
+* **More reliable Undo.** Undo now confirms that the task is open again, removes any answers you saved about that completion, and can no longer take away an earlier completion if it is pressed twice.
+* **`app.cli add-task` picks the right board.** Your own board always wins over a shared one with the same name, and boards you can only view are refused.
 
 ## 2.7.0 — 2026-11-01
 
