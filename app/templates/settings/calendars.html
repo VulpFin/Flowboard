@@ -5,7 +5,7 @@
   <h3>Connected accounts</h3>
   {% for c in connections %}
   <div class="conn">
-    <b>{{ c.provider|capitalize }}</b> · {{ c.account_email }} · <span class="tag {{ 'ok' if c.status == 'connected' else 'bad' }}">{{ c.status }}</span>{% if c.status_message %} <span class="muted small">{{ c.status_message }}</span>{% endif %}
+    <b>{{ 'CalDAV (mailcow / SOGo)' if c.provider == 'caldav' else c.provider|capitalize }}</b> · {{ c.account_email }} · <span class="tag {{ 'ok' if c.status == 'connected' else 'bad' }}">{{ c.status }}</span>{% if c.provider == 'caldav' %} <span class="muted small">read-only</span>{% endif %}{% if c.status_message %} <span class="muted small">{{ c.status_message }}</span>{% endif %}
     <form method="post" action="/calendar/connections/{{ c.id }}/target" class="row">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label>Target calendar <select name="calendar_id">{% for cal in cached.get(c.id, []) %}<option value="{{ cal.id }}" {% if cal.id == c.target_calendar_id %}selected{% endif %}>{{ cal.name }}{% if cal.primary %} (primary){% endif %}</option>{% endfor %}</select></label>
@@ -31,7 +31,7 @@
     {% if p.configured %}<a class="btn primary" href="/calendar/connect/{{ p.id }}">Connect {{ p.name }}</a>{% else %}<span class="btn disabled" title="Set the OAuth client id/secret in the server .env to enable">{{ p.name }} (not configured on server)</span>{% endif %}
   {% endfor %}
   </div>
-  <p class="muted small">Flowboard asks only for the calendar access each provider needs. Tokens are encrypted at rest. Sync is one-way: Flowboard → calendar; events you add with “+ Calendar” are updated when the task changes and removed if you delete the task. <a href="/third-party-services">Read provider details</a>.</p>
+  <p class="muted small">OAuth tokens and CalDAV secrets are encrypted at rest and stay server-side. Google and Microsoft support explicit task event writes. CalDAV is currently read-only: it lists calendars and contributes private busy intervals, but does not create, update, or delete remote events. <a href="/third-party-services">Read provider details</a>.</p>
 </section>
 <section class="panel">
   <h3>Subscription feeds (Apple Calendar, Outlook, Thunderbird, Google “from URL”)</h3>

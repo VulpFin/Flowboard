@@ -83,6 +83,7 @@ def _check(resp: httpx.Response, what: str) -> Any:
 class CalendarProvider:
     id = ""
     name = ""
+    supports_writes = True
 
     def __init__(self, http: Optional[httpx.Client] = None):
         self.http = http or httpx.Client(timeout=30.0)
@@ -340,7 +341,17 @@ class MicrosoftCalendarProvider(CalendarProvider):
         return out
 
 
-CALENDAR_PROVIDERS: Dict[str, type] = {"google": GoogleCalendarProvider, "microsoft": MicrosoftCalendarProvider}
+CALENDAR_PROVIDERS: Dict[str, type] = {
+    "google": GoogleCalendarProvider,
+    "microsoft": MicrosoftCalendarProvider,
+}
+
+# Avoid re-entering CalDAV while it is being imported directly by tests or
+# tooling; caldav.py completes this registry in that import order.
+import sys
+if "app.calendars.caldav" not in sys.modules:
+    from .caldav import CalDAVProvider  # noqa: E402
+    CALENDAR_PROVIDERS["caldav"] = CalDAVProvider
 
 
 def get_provider(provider_id: str) -> CalendarProvider:

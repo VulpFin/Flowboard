@@ -78,7 +78,12 @@ def fresh_token(db: Session, conn: CalendarConnection, provider: Optional[Calend
 
 def refresh_calendar_list(db: Session, conn: CalendarConnection) -> List[Dict[str, Any]]:
     provider = get_provider(conn.provider)
-    cals = provider.list_calendars(fresh_token(db, conn, provider))
+    token = fresh_token(db, conn, provider)
+    cals = provider.list_calendars(token)
+    # CalDAV discovery learns the principal/calendar-home-set during the first
+    # list operation.  Persist that encrypted token update without exposing it.
+    if conn.provider == "caldav":
+        _save_token(db, conn, token)
     conn.calendars_cache_json = json.dumps(cals)
     if not conn.target_calendar_id:
         primary = next((c for c in cals if c.get("primary")), cals[0] if cals else None)
@@ -157,9 +162,11 @@ def links_for_board(db: Session, board: Board) -> Dict[str, List[CalendarEventLi
 def push_task(db: Session, user: User, board: Board, task: Task, conn: CalendarConnection, *, timezone: str = "UTC") -> CalendarEventLink:
     """Create (or update if already linked) the external event for a task."""
     assert conn.user_id == user.id and task.board_id == board.id
+    provider = get_provider(conn.provider)
+    if not provider.supports_writes:
+        raise CalendarProviderError(f"{provider.name} is read-only in this Flowboard release")
     if not conn.target_calendar_id:
         refresh_calendar_list(db, conn)
-    provider = get_provider(conn.provider)
     payload = event_payload(task, board, timezone=timezone)
     link = db.scalar(select(CalendarEventLink).where(CalendarEventLink.task_id == task.id, CalendarEventLink.connection_id == conn.id))
     token = fresh_token(db, conn, provider)

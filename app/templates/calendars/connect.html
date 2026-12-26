@@ -3,13 +3,29 @@
 {% block content %}
 <section class="panel narrow prose">
   <h1>Connect {{ provider.name }}</h1>
-  {% if provider.id == 'google' %}
+  {% if provider.id == 'caldav' %}
+  <p>Connect a CalDAV calendar such as mailcow/SOGo in read-only mode. Flowboard discovers the principal and calendars where the server permits it, then reads only bounded busy intervals for scheduling.</p>
+  <p><b>Use an app-specific or delegated secret when your mail server supports one.</b> Do not enter a mailbox password here unless your mail administrator confirms that is the supported method. Flowboard stores the supplied secret encrypted server-side and never puts it in browser storage, URLs, or logs.</p>
+  {% if caldav_error %}<p class="error">{{ caldav_error }}</p>{% endif %}
+  {% if caldav_result %}<p class="success">Connection test succeeded. Calendars found:</p><ul>{% for cal in caldav_result %}<li>{{ cal.name }}</li>{% endfor %}</ul>{% endif %}
+  <form method="post" action="/calendar/connect/caldav">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>CalDAV server URL <input required type="url" name="server_url" value="{{ caldav_form.server_url if caldav_form else '' }}" placeholder="https://mail.example.org/SOGo/dav/"></label>
+    <label>Username <input required type="text" name="username" value="{{ caldav_form.username if caldav_form else '' }}" autocomplete="username"></label>
+    <label>Secret / app password <input required type="password" name="password" autocomplete="current-password"></label>
+    <label>Calendar URL (optional) <input type="url" name="calendar_url" value="{{ caldav_form.calendar_url if caldav_form else '' }}" placeholder="Leave blank to discover it from the server"></label>
+    <p class="muted small">In SOGo, open Calendar → the calendar’s sharing/details menu and copy its CalDAV URL if automatic discovery is unavailable. Flowboard requires HTTPS and rejects private or metadata addresses on the public service.</p>
+    <button class="btn" type="submit" name="action" value="test">Test connection</button>
+    <button class="btn primary" type="submit" name="action" value="connect">Connect read-only</button>
+    <a class="btn" href="/settings/calendars">Cancel</a>
+  </form>
+  {% elif provider.id == 'google' %}
   <p>Connecting Google Calendar lets Flowboard show the calendars you can use and read busy availability for scheduling. When you explicitly add or update a dated Flowboard task in Google Calendar, Flowboard can create, update, or delete that event.</p>
   {% else %}
   <p>Connecting {{ provider.name }} lets Flowboard show available calendars, use busy availability in scheduling, and create or update events when you explicitly add a dated Flowboard task to a calendar.</p>
   {% endif %}
   <p>Flowboard stores the resulting access credential encrypted at rest. You can disconnect later from Settings → Calendars; disconnecting removes local credentials and does not delete existing calendar events.</p>
   <p class="muted small"><a href="/privacy">Privacy Policy</a> · <a href="/third-party-services">Third-Party Services</a></p>
-  <form method="post" action="/calendar/connect/{{ provider.id }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn primary" type="submit">Continue to {{ provider.name }}</button> <a class="btn" href="/settings/calendars">Cancel</a></form>
+  {% if provider.id != 'caldav' %}<form method="post" action="/calendar/connect/{{ provider.id }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn primary" type="submit">Continue to {{ provider.name }}</button> <a class="btn" href="/settings/calendars">Cancel</a></form>{% endif %}
 </section>
 {% endblock %}

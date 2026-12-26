@@ -1,6 +1,6 @@
 # Calendar integration
 
-Three tiers, all provider-agnostic at the data-model level.
+Four tiers, all provider-agnostic at the data-model level.
 
 ## 1. iCalendar (works everywhere: Apple Calendar/iOS, Outlook, Thunderbird, Google "from URL")
 
@@ -45,6 +45,32 @@ primary calendar where available. No password is ever asked for.
 3. Certificates & secrets → client secret → `.env`
    (`MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT_ID=common`
    for personal + work accounts, or your tenant id).
+
+## 4. CalDAV (mailcow / SOGo, Phase 1 read-only)
+
+CalDAV is a user-owned provider, not a hardcoded TG11/mailcow endpoint. Open
+Settings → Calendars → **Connect CalDAV (mailcow / SOGo)** and enter the HTTPS
+server URL, username, and a server-supported app-specific/delegated secret when
+available. The optional calendar URL can be copied from SOGo's calendar details;
+leave it blank to use CalDAV principal and calendar-home-set discovery.
+
+Use **Test connection** before saving. Flowboard stores the CalDAV username and
+secret only inside the existing AES-GCM encrypted `CalendarConnection.token_blob`;
+the secret is never returned to the browser or written to logs. Disconnecting
+deletes the local secret, calendar metadata, and busy cache. If the server does
+not provide delegated/app-specific credentials, ask the mail administrator for
+the least-privileged supported option rather than pasting a mailbox password
+into chat or another service.
+
+Phase 1 lists readable calendars and reads bounded busy intervals for the
+selected calendar. HTTPS certificate validation is mandatory, public-service
+connections reject private/link-local/metadata addresses and unsafe ports, and
+redirects are revalidated. The login is only ever sent to the server the user
+entered (or the server in the optional calendar URL); a redirect or link to any
+other server is refused. Availability works for the full planning range, and
+expanding repeating events has a time limit. CalDAV event creation, edits, deletes, recurrence
+write-back, and task-to-calendar sync remain a documented Phase 2 follow-up;
+the `+ Calendar` task action is intentionally unavailable for CalDAV.
 
 ## Data model (`app/models/calendar.py`)
 
