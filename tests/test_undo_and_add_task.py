@@ -122,3 +122,19 @@ def test_answers_sent_after_undo_are_not_saved(client, db, alice):
     _post(client, task, "undone")
     assert "calibration profile was updated" not in _post(client, task, "reflect", actual_min="600")
     assert db.query(TaskReflection).count() == 0
+
+
+def test_undo_of_a_status_edit_ignores_older_completions(client, db, alice):
+    task = _task(db, alice, last_actual_min=45)
+    board = auth.ensure_default_board(db, alice)
+    client.login("alice@example.com")
+    _post(client, task, "done", actual_min="2")
+    db.expire_all()
+    tasks.complete_task(db, board, task, done=False)
+    tasks.update_task(db, board, task, {"last_actual_min": 60})
+    tasks.update_task(db, board, task, {"status": "done"})
+    db.commit()
+    assert task.done and task.completions == 1
+    _post(client, task, "undone")
+    db.expire_all()
+    assert (task.done, task.completions, task.last_actual_min) == (False, 1, 60)

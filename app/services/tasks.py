@@ -254,19 +254,22 @@ def undo_completion(db: Session, board: Board, task: Task, *, actor_id: Optional
         return task
     if task.completed_at is not None:
         reflection_service.discard_since(db, task, task.completed_at)
-    completion = db.scalar(
-        select(TaskActivity)
-        .where(TaskActivity.task_id == task.id, TaskActivity.action == "completed")
-        .order_by(TaskActivity.created_at.desc())
-        .limit(1)
-    )
-    data = json.loads(completion.data_json or "{}") if completion is not None else {}
-    if "previous_actual_min" in data:  # not logged before 2.7.2
-        task.last_actual_min = data["previous_actual_min"]
+        # Only complete_task() counts a completion and logs it.  A task marked
+        # done by editing its status has neither, so an older entry must not match.
+        completion = db.scalar(
+            select(TaskActivity)
+            .where(TaskActivity.task_id == task.id, TaskActivity.action == "completed", TaskActivity.created_at >= task.completed_at)
+            .order_by(TaskActivity.created_at.desc())
+            .limit(1)
+        )
+        if completion is not None:
+            task.completions = max(0, (task.completions or 0) - 1)
+            data = json.loads(completion.data_json or "{}")
+            if "previous_actual_min" in data:  # not logged before 2.7.2
+                task.last_actual_min = data["previous_actual_min"]
     task.done = False
     task.status = "open"
     task.completed_at = None
-    task.completions = max(0, (task.completions or 0) - 1)
     db.flush()
     log_activity(db, board, task_id=task.id, actor_id=actor_id, actor_kind=actor_kind, action="reopened", summary=f"Undid completion of “{task.title}”")
     return task
