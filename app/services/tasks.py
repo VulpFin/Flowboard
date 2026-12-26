@@ -219,6 +219,37 @@ def complete_task(db: Session, board: Board, task: Task, *, actor_id: Optional[s
     return task
 
 
+def recently_completed(db: Session, board: Board, limit: int = 6) -> List[Task]:
+    """Most recently completed tasks, newest first - the board's undo shelf.
+
+    SQLite sorts NULLs last under DESC, so a task with no completed_at (an old
+    import, say) falls to the bottom rather than crowding out real completions.
+    """
+    return list(db.scalars(
+        select(Task)
+        .where(Task.board_id == board.id, Task.done.is_(True))
+        .order_by(Task.completed_at.desc())
+        .limit(max(1, min(25, limit)))
+    ))
+
+
+def undo_completion(db: Session, board: Board, task: Task, *, actor_id: Optional[str] = None, actor_kind: str = "user") -> Task:
+    """Reverse an accidental completion.
+
+    complete_task() counts every completion, because repeat-completions feed the
+    calibration profile.  An undo therefore has to give that count back, or a
+    mis-click permanently inflates how often this task appears to get done.
+    """
+    assert task.board_id == board.id
+    task.done = False
+    task.status = "open"
+    task.completed_at = None
+    task.completions = max(0, (task.completions or 0) - 1)
+    db.flush()
+    log_activity(db, board, task_id=task.id, actor_id=actor_id, actor_kind=actor_kind, action="reopened", summary=f"Undid completion of “{task.title}”")
+    return task
+
+
 def delete_task(db: Session, board: Board, task: Task, *, actor_id: Optional[str] = None, actor_kind: str = "user") -> None:
     assert task.board_id == board.id
     title = task.title

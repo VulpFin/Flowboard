@@ -248,6 +248,118 @@ def cmd_rotate(_args) -> int:
     return 0
 
 
+def cmd_add_task(args) -> int:
+    """Create tasks through the normal task pipeline, on behalf of an agent.
+
+    Everything a task gets when it is added in the web UI - title validation,
+    clamping of estimate/importance, inferred contexts, due normalisation,
+    dependency resolution and activity logging - comes from
+    services.tasks.create_task, which is what this calls.  The only
+    difference is actor_kind="ai", which sets Task.ai_generated so the board
+    can tell agent-added work from hand-entered work.
+    """
+    import os
+
+    from .db import session_scope
+    from .services import auth, boards, tasks as task_service
+
+    user_ref = (args.user or os.environ.get("FLOWBOARD_AGENT_USER") or "").strip()
+    if not user_ref:
+        print("add-task: --user is required (or set FLOWBOARD_AGENT_USER)", file=sys.stderr)
+        return 2
+
+    agent = (args.agent or os.environ.get("FLOWBOARD_AGENT_NAME") or "unknown-agent").strip()[:64]
+
+    # Build the payload before opening a session so a malformed request can
+    # never half-write.
+    try:
+        if args.from_json:
+            raw = sys.stdin.read() if args.from_json == "-" else open(args.from_json, "r", encoding="utf-8").read()
+            payload = json.loads(raw)
+            items = payload if isinstance(payload, list) else [payload]
+            if not items or not all(isinstance(i, dict) for i in items):
+                raise ValueError("expected a JSON object, or a non-empty list of JSON objects")
+        else:
+            if not args.title:
+                raise ValueError("--title is required (or use --from-json)")
+            item = {"title": args.title, "description": args.description or ""}
+            if args.estimate_min is not None:
+                item["estimate_min"] = args.estimate_min
+            if args.importance is not None:
+                item["importance"] = args.importance
+            if args.energy:
+                item["energy"] = args.energy
+            if args.due:
+                item["due"] = args.due
+            if args.context:
+                item["contexts"] = args.context
+            if args.tag:
+                item["tags"] = args.tag
+            if args.depends_on:
+                item["depends_on"] = args.depends_on
+            items = [item]
+    except Exception as exc:
+        print(f"add-task: {exc}", file=sys.stderr)
+        return 2
+
+    created = []
+    with session_scope() as db:
+        user = auth.get_user_by_email(db, user_ref) or auth.get_user_by_username(db, user_ref)
+        if user is None:
+            print(f"add-task: no user matching {user_ref!r}", file=sys.stderr)
+            return 2
+        auth.ensure_profile(db, user)
+
+        if args.board:
+            wanted = args.board.strip()
+            available = boards.list_boards_for_user(db, user, include_archived=True)
+            board = next((b for b in available if b.name.lower() == wanted.lower() or b.slug == wanted), None)
+            if board is None:
+                if not args.create_board:
+                    print(f"add-task: {user.username} has no board matching {wanted!r}. Nothing was created.", file=sys.stderr)
+                    print("", file=sys.stderr)
+                    print("Boards that do exist (name / slug):", file=sys.stderr)
+                    for b in available:
+                        print(f"  {b.name}  /  {b.slug}", file=sys.stderr)
+                    print("", file=sys.stderr)
+                    print(f"If {wanted!r} is meant to be a new board, check with the owner first,", file=sys.stderr)
+                    print("then re-run the identical command with --create-board added.", file=sys.stderr)
+                    return 2
+                board = boards.create_board(db, user, name=wanted, description=f"Created by agent {agent}")
+        else:
+            board = auth.ensure_default_board(db, user)
+
+        for item in items:
+            task = task_service.create_task(db, board, item, actor_id=user.id, actor_kind="ai")
+            task_service.log_activity(
+                db, board,
+                task_id=task.id,
+                actor_id=user.id,
+                actor_kind="ai",
+                action="agent-added",
+                summary=f"Added by agent {agent}",
+                data={"agent": agent, "via": "cli add-task"},
+            )
+            created.append({
+                "id": task.id,
+                "title": task.title,
+                "board": board.slug,
+                "contexts": list(task.contexts or []),
+                "importance": task.importance,
+                "estimate_min": task.estimate_min,
+                "due": task.due,
+            })
+        db.flush()
+
+    if args.json:
+        print(json.dumps({"ok": True, "agent": agent, "created": created}, indent=2, default=str))
+    else:
+        for c in created:
+            ctx = ", ".join(c["contexts"]) or "none"
+            print(f"created {c['id']} on board '{c['board']}': {c['title']}  [contexts: {ctx}]")
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="flowboard")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -277,6 +389,23 @@ def main(argv=None) -> int:
     sd.add_argument("-v", "--verbose", action="store_true")
     sd.set_defaults(fn=cmd_send_digests)
     sub.add_parser("rotate-credential-keys").set_defaults(fn=cmd_rotate)
+    at = sub.add_parser("add-task", help="create a task on a board through the normal pipeline (for agents and scripts)")
+    at.add_argument("--user", help="email or username of the board owner (default: $FLOWBOARD_AGENT_USER)")
+    at.add_argument("--board", help="board name or slug (default: the user's default board)")
+    at.add_argument("--create-board", action="store_true", dest="create_board", help="create the board if it does not already exist")
+    at.add_argument("--title", help="task title")
+    at.add_argument("--description", default="", help="task description")
+    at.add_argument("--estimate-min", dest="estimate_min", type=int, help="minutes, 1-1440 (default 30)")
+    at.add_argument("--importance", type=int, help="1-5 (default 3)")
+    at.add_argument("--energy", help="low, medium or high (default medium)")
+    at.add_argument("--due", help="due date, in the formats the web UI accepts")
+    at.add_argument("--context", action="append", help="repeatable, max 3; omit to let Flowboard infer them")
+    at.add_argument("--tag", action="append", help="repeatable")
+    at.add_argument("--depends-on", dest="depends_on", action="append", help="repeatable; task id this one depends on")
+    at.add_argument("--agent", help="name of the agent adding this, recorded in the activity log (default: $FLOWBOARD_AGENT_NAME)")
+    at.add_argument("--from-json", dest="from_json", metavar="FILE", help="read one task object or a list of them from FILE, or - for stdin")
+    at.add_argument("--json", action="store_true", help="print the result as JSON")
+    at.set_defaults(fn=cmd_add_task)
     args = p.parse_args(argv)
     return args.fn(args)
 

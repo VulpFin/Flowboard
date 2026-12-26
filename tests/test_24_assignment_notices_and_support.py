@@ -161,6 +161,8 @@ def test_support_works_signed_out_and_validates(client, db, monkeypatch):
     # the honeypot silently drops bots
     r = client.post("/support", data={**data, "website": "http://spam.example"})
     assert r.status_code == 200 and len(sent) == 1
+    r = client.post("/support", data={**data, "company": "Spam Industries"})
+    assert r.status_code == 200 and len(sent) == 1
 
 
 def test_support_is_rate_limited_and_header_safe(db, alice, monkeypatch):

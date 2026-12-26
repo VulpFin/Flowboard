@@ -16,6 +16,7 @@
     {% endif %}
     {# inside the form, so htmx sends the hidden actual_min along and the full form is pre-filled #}
     <button type="button" class="btn mini" hx-post="/boards/{{ board_ref }}/tasks/{{ reflect_task.id }}/reflect/full" hx-target="#reflect-slot" hx-swap="outerHTML">No, tell me more</button>
+    <button type="button" class="btn mini" hx-post="/boards/{{ board_ref }}/tasks/{{ reflect_task.id }}/undone" hx-target="#board" hx-swap="outerHTML" title="I didn't mean to complete this">Undo</button>
     <button type="submit" name="skip" value="1" class="btn mini" title="Dismiss (Esc)">✕</button>
   </form>
 </div>
@@ -38,10 +39,13 @@
     <label>Anything the assistant should know next time? <input name="notes" maxlength="2000" placeholder="e.g. needed VPN first, took two tries, easier after lunch…"></label>
     <div class="row">
       <button type="submit" class="btn primary">Save answers</button>
+      <button type="button" class="btn" hx-post="/boards/{{ board_ref }}/tasks/{{ reflect_task.id }}/undone" hx-target="#board" hx-swap="outerHTML">Undo — I didn't finish this</button>
       <button type="submit" name="skip" value="1" class="btn">Skip</button>
     </div>
   </form>
 </div>
+{% elif undone %}
+<div class="flash ok autohide">Put “{{ undone_title }}” back on the board — it's open again.</div>
 {% elif thanks %}
 <div class="flash ok autohide">Thanks — your calibration profile was updated. <a href="/settings/schedule">See it</a></div>
 {% endif %}

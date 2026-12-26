@@ -80,9 +80,9 @@ def build_message(*, user: Optional[User], email: str, category: str, message: s
     return subject, "\n".join(lines)
 
 
-def submit(*, user: Optional[User], email: str, category: str, message: str, page: str = "", user_agent: str = "", client_ip: str = "", honeypot: str = "") -> str:
+def submit(*, user: Optional[User], email: str, category: str, message: str, page: str = "", user_agent: str = "", client_ip: str = "", honeypot: str = "", company: str = "") -> str:
     """Send a support report.  Returns a message for the user, raises SupportError."""
-    if honeypot.strip():
+    if honeypot.strip() or company.strip():
         log.info("support: honeypot filled from %s; dropping silently", client_ip)
         return "Thanks — your message has been sent."  # bots get a cheerful lie
     email = (email or (user.email if user is not None else "")).strip()[:254]

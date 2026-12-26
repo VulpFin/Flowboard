@@ -110,3 +110,17 @@ def test_public_section_headings_are_given_shareable_fragment_links(client):
     assert "heading-anchor" in script.text
     assert stylesheet.status_code == 200
     assert ".prose .heading-anchor" in stylesheet.text
+
+
+def test_home_page_product_tour_is_present_and_assets_resolve(client):
+    home = client.get("/")
+    assert home.status_code == 200
+    assert 'data-demo-tour' in home.text
+    assert home.text.count('role="tab"') == 6
+    assert "/static/demo-tour.js" in home.text
+    # Tour sits before the privacy band, after the integration sections.
+    assert home.text.index("data-demo-tour") < home.text.index("home-privacy")
+    assert home.text.index("data-demo-tour") > home.text.index("home-split")
+    for name in ["s1f1", "s2f2", "s3f1", "s4f3", "s5f2", "s6f2"]:
+        assert client.get(f"/static/demo/{name}.webp").status_code == 200
+    assert client.get("/static/demo-tour.js").status_code == 200

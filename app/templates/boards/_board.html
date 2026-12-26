@@ -82,5 +82,24 @@
   {% endfor %}
   </div>
   {% if clear_plan %}<section id="plan" class="plan panel" hx-swap-oob="outerHTML"><p class="muted">No tasks to plan.</p></section>{% endif %}
+  {% if recent_done %}
+  <details class="recentdone panel"{% if undone %} open{% endif %}>
+    <summary class="muted small">Recently completed ({{ recent_done|length }}) — closed something by mistake?</summary>
+    <ul class="recentdone-list">
+      {% for t in recent_done %}
+      <li>
+        <span class="recentdone-title" title="{{ t.title }}">{{ t.title }}</span>
+        <span class="recentdone-when muted small">{% if t.completed_at %}{{ t.completed_at.strftime('%d %b %H:%M') }} UTC{% else %}—{% endif %}</span>
+        {% if can_edit %}
+        <form hx-post="/boards/{{ board_ref }}/tasks/{{ t.id }}/undone" hx-target="#board" hx-swap="outerHTML" style="display:inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="btn mini" title="Put “{{ t.title }}” back on the board">Undo</button>
+        </form>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
   {% if reflect_task %}{% include "boards/_reflect.html" %}{% endif %}
 </section>

@@ -16,6 +16,7 @@ from ...db import get_db
 from ...identity import tg11_api
 from ...identity.oidc import PROVIDER_ID, OIDCClient, OIDCError
 from ...models import User, UserSession
+from ... import ads_attribution
 from ...services import auth as auth_service
 from .. import deps
 
@@ -86,6 +87,7 @@ def register_submit(request: Request, email: str = Form(...), username: str = Fo
         user = auth_service.create_user(db, email=email, username=username, password=password, display_name=display_name)
     except auth_service.AuthError as exc:
         return deps.render(request, "auth/register.html", {"error": str(exc), "email": email, "username": username, "display_name": display_name}, status_code=400)
+    ads_attribution.report_signup(request)
     return _login_user(request, db, user, "/")
 
 
@@ -239,6 +241,7 @@ def tg11_callback(request: Request, code: Optional[str] = None, state: Optional[
             return deps.redirect("/login?err=This+account+is+not+available")
         if _created:
             tg11_api.register_link(claims.subject, user.id)
+            ads_attribution.report_signup(request)
         _import_keys(user)
     except auth_service.AuthError as exc:
         return deps.redirect(f"/login?err={str(exc)}")
