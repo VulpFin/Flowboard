@@ -3,12 +3,14 @@
 """Small, defensive CalDAV client used by the read-only Phase 1 adapter.
 
 The client deliberately does not follow redirects implicitly.  Every URL used
-for a request is validated and resolved again, which keeps a user-controlled
-calendar endpoint from becoming an arbitrary internal HTTP probe.
+for a request is validated and resolved again, and the connection goes to the
+address that passed the check, which keeps a user-controlled calendar endpoint
+from becoming an arbitrary internal HTTP probe.
 """
 from __future__ import annotations
 
 import base64
+import io
 import ipaddress
 import json
 import re
@@ -24,15 +26,17 @@ from zoneinfo import ZoneInfo
 import httpx
 from defusedxml import ElementTree as DefusedET
 from dateutil.rrule import rrulestr
+from dateutil.tz import tzical
 
 from .providers import CalendarProvider, CalendarProviderError
 
 MAX_RESPONSE_BYTES = 2_000_000
 MAX_QUERY_DAYS = 31  # one server request; longer ranges are split
 MAX_RANGE_DAYS = 100  # the longest planning horizon is 90 days
-MAX_RECURRENCE_OCCURRENCES = 500
+MAX_BUSY_INTERVALS = 10_000  # more than this is refused, never cut short
 PARSE_BUDGET_SEC = 5.0  # total time to expand events for one availability request
 TIMEOUT = httpx.Timeout(15.0, connect=8.0)
+MAX_RESPONSE_SEC = 30.0  # whole response; the timeout above restarts with every read
 DAV_NS = "DAV:"
 CAL_NS = "urn:ietf:params:xml:ns:caldav"
 CARD_NS = "http://calendarserver.org/ns/"
@@ -59,7 +63,8 @@ def _href(element) -> Optional[str]:
     return (node.text or "").strip() if node is not None and node.text else None
 
 
-def _safe_ip(host: str, *, development: bool) -> None:
+def _safe_ip(host: str, *, development: bool) -> List[str]:
+    """Resolve a host, refusing it unless every address is public."""
     try:
         address = ipaddress.ip_address(host)
         addresses = [address]
@@ -75,6 +80,7 @@ def _safe_ip(host: str, *, development: bool) -> None:
             continue
         if not address.is_global:
             raise CalDAVError("non-public address", "For safety, Flowboard cannot connect to private or reserved calendar server addresses.")
+    return list(dict.fromkeys(str(address) for address in addresses))
 
 
 def validate_url(value: str, *, development: bool = False) -> str:
@@ -128,11 +134,40 @@ def _time_limit(deadline: float) -> Iterator[None]:
         sys.settrace(previous)
 
 
-def _zone(name: str):
-    try:
-        return ZoneInfo(name)
-    except Exception:
-        return timezone.utc
+class _Zones:
+    """Time zones for one calendar: IANA names, else the calendar's own VTIMEZONE."""
+
+    def __init__(self) -> None:
+        self.default = "UTC"  # for times without a zone
+        self.definitions: Dict[str, str] = {}
+        self._known: Dict[str, Any] = {}
+
+    def get(self, name: Optional[str], *, strict: bool = True):
+        name = name or self.default
+        if name not in self._known:
+            self._known[name] = self._find(name)
+        zone = self._known[name]
+        if zone is None:
+            if strict and name != self.default:
+                # guessing would put the event at the wrong time
+                raise CalDAVError("unknown time zone", "This calendar uses a time zone Flowboard does not recognise.")
+            return timezone.utc
+        return zone
+
+    def _find(self, name: str):
+        # some programs prefix the IANA name: /example.org/2005/America/New_York
+        parts = name.strip("/").split("/")
+        for candidate in [name] + ["/".join(parts[-n:]) for n in (3, 2) if len(parts) > n]:
+            try:
+                return ZoneInfo(candidate)
+            except Exception:
+                pass
+        if name in self.definitions:
+            try:
+                return tzical(io.StringIO(self.definitions[name])).get()
+            except (ValueError, KeyError, IndexError, TypeError, OverflowError):
+                pass
+        return None
 
 
 def _unfold_ics(text: str) -> List[str]:
@@ -156,15 +191,15 @@ def _property(line: str) -> Tuple[str, Dict[str, str], str]:
     return parts[0].upper(), params, value.strip()
 
 
-def _parse_ical_dt(value: str, params: Dict[str, str], default_tz: str = "UTC") -> Tuple[datetime, bool]:
+def _parse_ical_dt(value: str, params: Dict[str, str], zones: _Zones) -> Tuple[datetime, bool]:
     is_date = params.get("VALUE", "").upper() == "DATE" or (len(value) == 8 and value.isdigit())
     if is_date:
-        return datetime.strptime(value[:8], "%Y%m%d").replace(tzinfo=_zone(params.get("TZID", default_tz))), True
+        return datetime.strptime(value[:8], "%Y%m%d").replace(tzinfo=zones.get(params.get("TZID"), strict=False)), True
     raw = value.strip()
     if raw.endswith("Z"):
         return datetime.strptime(raw[:-1], "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc), False
     dt = datetime.strptime(raw[:15], "%Y%m%dT%H%M%S")
-    return dt.replace(tzinfo=_zone(params.get("TZID", default_tz))), False
+    return dt.replace(tzinfo=zones.get(params.get("TZID"))), False
 
 
 def _parse_duration(value: str) -> timedelta:
@@ -175,18 +210,29 @@ def _parse_duration(value: str) -> timedelta:
     return timedelta(weeks=weeks, days=days, hours=hours, minutes=minutes, seconds=seconds)
 
 
-def _parse_events(ics_text: str) -> Tuple[List[Dict[str, Any]], str]:
-    default_tz = "UTC"
+def _parse_events(ics_text: str) -> Tuple[List[Dict[str, Any]], _Zones]:
+    zones = _Zones()
     events: List[Dict[str, Any]] = []
     current: Optional[Dict[str, Any]] = None
     nested = 0  # inside a VALARM, whose DURATION is not the event's
+    zone_lines: Optional[List[str]] = None
+    zone_id = ""
     for line in _unfold_ics(ics_text):
         name, params, value = _property(line)
-        if current is None:
+        if zone_lines is not None:
+            zone_lines.append(line.strip())
+            if name == "TZID":
+                zone_id = value
+            elif name == "END" and value.upper() == "VTIMEZONE":
+                zones.definitions[zone_id] = "\n".join(zone_lines)
+                zone_lines = None
+        elif current is None:
             if name == "BEGIN" and value.upper() == "VEVENT":
                 current, nested = {}, 0
+            elif name == "BEGIN" and value.upper() == "VTIMEZONE":
+                zone_lines, zone_id = [line.strip()], ""
             elif name == "X-WR-TIMEZONE":
-                default_tz = value
+                zones.default = value
         elif name == "BEGIN":
             nested += 1
         elif name == "END":
@@ -198,35 +244,66 @@ def _parse_events(ics_text: str) -> Tuple[List[Dict[str, Any]], str]:
                 current = None
         elif not nested:
             current.setdefault(name, []).append((params, value))
-    return events, default_tz
+    return events, zones
 
 
-def _utc_times(entries: List[Tuple[Dict[str, str], str]], default_tz: str) -> set:
+def _utc_times(entries: List[Tuple[Dict[str, str], str]], zones: _Zones) -> set:
     out = set()
     for params, value in entries:
         for raw in value.split(","):
             try:
-                out.add(_parse_ical_dt(raw, params, default_tz)[0].astimezone(timezone.utc))
+                out.add(_parse_ical_dt(raw, params, zones)[0].astimezone(timezone.utc))
             except (ValueError, OverflowError):
                 pass
     return out
 
 
-def _occurrences(rule_text: str, dtstart: datetime, duration: timedelta, start: datetime, end: datetime, deadline: float) -> List[datetime]:
+def _check_count(count: int) -> None:
+    if count > MAX_BUSY_INTERVALS:
+        raise CalDAVError("too many events", "This calendar has more events in that period than Flowboard can read.")
+
+
+def _repeats(rule_text: str, dtstart: datetime, duration: timedelta, start: datetime, end: datetime) -> List[datetime]:
     out: List[datetime] = []
-    with _time_limit(deadline):
-        for occurrence in rrulestr(rule_text, dtstart=dtstart, cache=False):
-            if occurrence >= end or len(out) >= MAX_RECURRENCE_OCCURRENCES:
-                break
-            if occurrence + duration > start:
-                out.append(occurrence)
+    for occurrence in rrulestr(rule_text, dtstart=dtstart, cache=False):
+        if occurrence >= end:
+            break
+        if occurrence + duration > start:
+            out.append(occurrence)
+            _check_count(len(out))
+    return out
+
+
+def _extra_dates(entries: List[Tuple[Dict[str, str], str]], duration: timedelta, zones: _Zones) -> List[Tuple[datetime, timedelta]]:
+    """RDATE: extra occurrences, optionally as start/end or start/duration."""
+    out: List[Tuple[datetime, timedelta]] = []
+    for params, value in entries:
+        for raw in value.split(","):
+            first, _, last = raw.strip().partition("/")
+            try:
+                begins, _all_day = _parse_ical_dt(first, params, zones)
+                if not last:
+                    length = duration
+                elif last.startswith("P"):
+                    length = _parse_duration(last)
+                else:
+                    length = _parse_ical_dt(last, params, zones)[0] - begins
+            except (ValueError, OverflowError):
+                continue
+            out.append((begins, max(timedelta(minutes=1), length)))
     return out
 
 
 def _event_intervals(ics_text: str, start: datetime, end: datetime, deadline: Optional[float] = None) -> List[Tuple[datetime, datetime]]:
     if deadline is None:
         deadline = time.monotonic() + PARSE_BUDGET_SEC
-    events, default_tz = _parse_events(ics_text)
+    # Time zone definitions hold repeat rules too, so the limit covers everything.
+    with _time_limit(deadline):
+        return _expand_events(ics_text, start, end, deadline)
+
+
+def _expand_events(ics_text: str, start: datetime, end: datetime, deadline: float) -> List[Tuple[datetime, datetime]]:
+    events, zones = _parse_events(ics_text)
 
     # A moved or cancelled occurrence is its own VEVENT that names the original
     # time in RECURRENCE-ID.  It replaces that date in the repeating event.
@@ -234,7 +311,7 @@ def _event_intervals(ics_text: str, start: datetime, end: datetime, deadline: Op
     for event in events:
         if "RECURRENCE-ID" in event:
             uid = event.get("UID", [({}, "")])[0][1]
-            replaced.setdefault(uid, set()).update(_utc_times(event["RECURRENCE-ID"], default_tz))
+            replaced.setdefault(uid, set()).update(_utc_times(event["RECURRENCE-ID"], zones))
 
     output: List[Tuple[datetime, datetime]] = []
     for event in events:
@@ -247,9 +324,9 @@ def _event_intervals(ics_text: str, start: datetime, end: datetime, deadline: Op
         if not dtstart_entry[1]:
             continue
         try:
-            dtstart, all_day = _parse_ical_dt(dtstart_entry[1], dtstart_entry[0], default_tz)
+            dtstart, all_day = _parse_ical_dt(dtstart_entry[1], dtstart_entry[0], zones)
             if "DTEND" in event:
-                dtend, _ = _parse_ical_dt(event["DTEND"][0][1], event["DTEND"][0][0], default_tz)
+                dtend, _ = _parse_ical_dt(event["DTEND"][0][1], event["DTEND"][0][0], zones)
             elif "DURATION" in event:
                 dtend = dtstart + _parse_duration(event["DURATION"][0][1])
             else:
@@ -258,19 +335,22 @@ def _event_intervals(ics_text: str, start: datetime, end: datetime, deadline: Op
         except (ValueError, OverflowError):
             continue
         duration = max(timedelta(minutes=1), dtend - dtstart)
-        occurrences = [dtstart]
-        excluded = _utc_times(event.get("EXDATE", []), default_tz)
-        if "RRULE" in event and "RECURRENCE-ID" not in event:
+        occurrences = [(dtstart, duration)]
+        excluded = _utc_times(event.get("EXDATE", []), zones)
+        if "RECURRENCE-ID" not in event:
             excluded |= replaced.get(event.get("UID", [({}, "")])[0][1], set())
-            try:
-                occurrences = _occurrences(event["RRULE"][0][1], dtstart, duration, start, end, deadline)
-            except (ValueError, OverflowError, TypeError):
-                occurrences = [dtstart]
-        for occurrence in occurrences:
+            if "RRULE" in event:
+                try:
+                    occurrences = [(o, duration) for o in _repeats(event["RRULE"][0][1], dtstart, duration, start, end)]
+                except (ValueError, OverflowError, TypeError):
+                    pass  # unreadable rule: keep the first occurrence
+            occurrences += _extra_dates(event.get("RDATE", []), duration, zones)
+        for occurrence, length in occurrences:
             s = occurrence.astimezone(timezone.utc)
-            e = (occurrence + duration).astimezone(timezone.utc)
+            e = (occurrence + length).astimezone(timezone.utc)
             if s not in excluded and e > start and s < end:
                 output.append((max(s, start), min(e, end)))
+                _check_count(len(output))
     return output
 
 
@@ -299,18 +379,16 @@ class CalDAVProvider(CalendarProvider):
         allowed = _allowed_origins(token)
         request_headers = self._headers(token)
         request_headers.update(headers or {})
-        with httpx.Client(timeout=TIMEOUT, follow_redirects=False, trust_env=False) as client:
+        # No connection reuse: open connections are matched by address, so one could
+        # be reused for another name without checking that name's certificate.
+        limits = httpx.Limits(max_keepalive_connections=0)
+        with httpx.Client(timeout=TIMEOUT, limits=limits, follow_redirects=False, trust_env=False) as client:
             for _ in range(4):
                 # Never hand the user's login to a server they did not enter,
                 # whether it came from a redirect or a link in a response.
                 if _origin(current) not in allowed:
                     raise CalDAVError("cross-origin request", "The calendar server pointed to a different server. If you trust that server, enter its address as the server URL.")
-                try:
-                    response = client.request(method, current, headers=request_headers, content=content)
-                except httpx.HTTPError as exc:
-                    raise CalDAVError("network failure", "The calendar server timed out or could not be reached.") from exc
-                if len(response.content) > MAX_RESPONSE_BYTES:
-                    raise CalDAVError("response too large", "The calendar server returned more data than Flowboard allows.")
+                response = self._send(client, method, current, request_headers, content, development)
                 if response.status_code in {301, 302, 303, 307, 308}:
                     location = response.headers.get("location")
                     if not location:
@@ -329,6 +407,37 @@ class CalDAVProvider(CalendarProvider):
                     raise CalDAVError(f"HTTP {response.status_code}", msg)
                 return response
         raise CalDAVError("redirect failure", "The calendar server returned an unsafe or incomplete redirect.")
+
+    @staticmethod
+    def _send(client: httpx.Client, method: str, url: str, headers: Dict[str, str], content: str, development: bool) -> httpx.Response:
+        """One request, to an address that passed the check, with a bounded reply.
+
+        Connecting by name would look the name up a second time, and that answer
+        could be a private address.  The Host header and the TLS certificate
+        check still use the real name.
+        """
+        target = httpx.URL(url)
+        headers = {**headers, "Host": target.netloc.decode("ascii")}
+        addresses = _safe_ip(target.host, development=development)
+        for index, address in enumerate(addresses):
+            try:
+                with client.stream(method, target.copy_with(host=address), headers=headers, content=content, extensions={"sni_hostname": target.host}) as response:
+                    deadline = time.monotonic() + MAX_RESPONSE_SEC
+                    body = bytearray()
+                    for chunk in response.iter_bytes():
+                        body += chunk
+                        if len(body) > MAX_RESPONSE_BYTES:
+                            raise CalDAVError("response too large", "The calendar server returned more data than Flowboard allows.")
+                        if time.monotonic() > deadline:
+                            raise CalDAVError("response too slow", "The calendar server took too long to answer.")
+                    kept = {k: v for k, v in response.headers.items() if k in ("content-type", "location")}
+                    return httpx.Response(response.status_code, headers=kept, content=bytes(body))
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                if index + 1 == len(addresses):
+                    raise CalDAVError("network failure", "The calendar server timed out or could not be reached.") from exc
+            except httpx.HTTPError as exc:
+                raise CalDAVError("network failure", "The calendar server timed out or could not be reached.") from exc
+        raise CalDAVError("no DNS addresses", "The calendar server name did not resolve.")
 
     def _propfind(self, token: Dict[str, Any], url: str, body: str, depth: str = "0") -> List[Tuple[str, Any]]:
         response = self._request(token, "PROPFIND", url, headers={"Depth": depth, "Content-Type": "application/xml; charset=utf-8"}, content=body)

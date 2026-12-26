@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+import socket
 import sys
 import threading
 import time
@@ -93,7 +94,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _handle(self):
         request = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
-        self.server.requests.append((self.command, self.path, self.headers.get("Authorization"), request))
+        self.server.requests.append((self.command, self.path, self.headers.get("Authorization"), request, self.headers.get("Host")))
         other = self.server.other
         if self.path.startswith("/redirect/"):
             return self._reply(302, Location=other + "/dav/")
@@ -200,3 +201,102 @@ def test_event_length_edge_cases():
     assert end - start == timedelta(days=1)
     week = "BEGIN:VEVENT\nDTSTART:20261102T000000Z\nDURATION:P1W\nEND:VEVENT"
     assert _event_intervals(_calendar(week), *WEEK) == [WEEK]
+
+
+ZONE = """BEGIN:VTIMEZONE
+TZID:Custom Eastern
+BEGIN:STANDARD
+DTSTART:19701101T020000
+RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU
+TZOFFSETFROM:-0400
+TZOFFSETTO:-0500
+END:STANDARD
+BEGIN:DAYLIGHT
+DTSTART:19700308T020000
+RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU
+TZOFFSETFROM:-0500
+TZOFFSETTO:-0400
+END:DAYLIGHT
+END:VTIMEZONE"""
+
+
+def _zoned(zone):
+    return f"BEGIN:VEVENT\nDTSTART;TZID={zone}:20261030T090000\nDURATION:PT1H\nRRULE:FREQ=DAILY;COUNT=5\nEND:VEVENT"
+
+
+@pytest.mark.parametrize("zone", ["Custom Eastern", "America/New_York", "/example.org/2005_1/America/New_York"])
+def test_time_zones_including_the_calendars_own(zone):
+    busy = _event_intervals(_calendar(ZONE, _zoned(zone)), datetime(2026, 10, 30, tzinfo=timezone.utc), WEEK[1])
+    assert [s.hour for s, _ in busy] == [13, 13, 14, 14, 14]  # the clocks change on 1 November
+
+
+def test_unknown_time_zone_is_refused_not_guessed():
+    with pytest.raises(CalDAVError, match="time zone"):
+        _event_intervals(_calendar(_zoned("Nowhere")), *WEEK)
+
+
+def test_endless_rule_in_a_time_zone_is_stopped(monkeypatch):
+    monkeypatch.setattr(caldav, "PARSE_BUDGET_SEC", 0.3)
+    zone = ZONE.replace("FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "FREQ=SECONDLY")
+    began = time.monotonic()
+    with pytest.raises(CalDAVError, match="timed out"):
+        _event_intervals(_calendar(zone, _zoned("Custom Eastern")), *WEEK)
+    assert time.monotonic() - began < 3
+
+
+def test_extra_dates_are_busy_unless_excluded():
+    event = ("BEGIN:VEVENT\nUID:1\nDTSTART:20261102T140000Z\nDTEND:20261102T150000Z\n"
+             "RDATE:20261104T140000Z,20261105T140000Z,20261106T140000Z\n"
+             "RDATE;VALUE=PERIOD:20261107T100000Z/PT3H,20261108T100000Z/20261108T120000Z\n"
+             "EXDATE:20261105T140000Z\nEND:VEVENT")
+    moved = "BEGIN:VEVENT\nUID:1\nRECURRENCE-ID:20261106T140000Z\nDTSTART:20261106T200000Z\nDTEND:20261106T210000Z\nEND:VEVENT"
+    busy = sorted(_event_intervals(_calendar(event, moved), *WEEK))
+    assert [(s.day, s.hour, (e - s).seconds // 3600) for s, e in busy] == [(2, 14, 1), (4, 14, 1), (6, 20, 1), (7, 10, 3), (8, 10, 2)]
+
+
+def test_frequent_events_are_complete_or_refused():
+    event = "BEGIN:VEVENT\nDTSTART:20261102T000000Z\nDURATION:PT30M\nRRULE:FREQ=%s\nEND:VEVENT"
+    window = (WEEK[0], WEEK[0] + timedelta(days=31))
+    assert len(_event_intervals(_calendar(event % "HOURLY"), *window)) == 744
+    with pytest.raises(CalDAVError, match="too many events"):
+        _event_intervals(_calendar(event % "MINUTELY"), *window)
+
+
+def test_large_and_slow_replies_are_cut_off(dav, monkeypatch):
+    first, _, url, _ = dav
+    token, _, calendars = _connect(url + "/dav/")
+    first.ics = "x" * 200_000
+    monkeypatch.setattr(caldav, "MAX_RESPONSE_BYTES", 100_000)
+    with pytest.raises(CalDAVError, match="too large"):
+        provider_module.CalDAVProvider().free_busy(token, calendars[0]["id"], *WEEK)
+    monkeypatch.setattr(caldav, "MAX_RESPONSE_BYTES", 1_000_000)
+    monkeypatch.setattr(caldav, "MAX_RESPONSE_SEC", -1)
+    with pytest.raises(CalDAVError, match="too slow"):
+        provider_module.CalDAVProvider().free_busy(token, calendars[0]["id"], *WEEK)
+
+
+def test_connects_to_the_address_that_was_checked(dav, monkeypatch):
+    first, _, url, _ = dav
+    port = first.server_port
+    real, lookups = socket.getaddrinfo, []
+
+    def lookup(host, *args, **kwargs):
+        if host in ("127.0.0.1", b"127.0.0.1"):
+            return real(host, *args, **kwargs)
+        lookups.append(host)
+        return real("127.0.0.1", *args, **kwargs)
+
+    monkeypatch.setattr(caldav.socket, "getaddrinfo", lookup)
+    hosts = []
+    original = provider_module.CalDAVProvider._send
+
+    def send(client, method, target, *args):
+        before = len(lookups)
+        reply = original(client, method, target, *args)
+        hosts.append(len(lookups) - before)
+        return reply
+
+    monkeypatch.setattr(provider_module.CalDAVProvider, "_send", staticmethod(send))
+    _connect(f"http://localhost:{port}/dav/")
+    assert hosts and set(hosts) == {1}  # one checked lookup per request, none by the HTTP client
+    assert {r[4] for r in first.requests} == {f"localhost:{port}"}

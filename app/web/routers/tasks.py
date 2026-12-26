@@ -91,11 +91,9 @@ def mark_done(request: Request, task_id: str, actual_min: Optional[str] = Form(N
     if t is None:
         raise HTTPException(404, "Task not found")
     elapsed = _int_or_none(actual_min)
-    if elapsed and 1 <= elapsed <= 1440:
-        t.last_actual_min = elapsed
-    else:
+    if not elapsed or not 1 <= elapsed <= 1440:
         elapsed = None
-    task_service.complete_task(db, board, t, actor_id=user.id)
+    task_service.complete_task(db, board, t, actor_id=user.id, timed_min=elapsed)
     _after_change(db, board, t, user)
     if deps.is_htmx(request):
         return _board_partial(request, db, board, _reflect_ctx(user, t, actual_min=elapsed))
@@ -124,6 +122,8 @@ def reflect(request: Request, task_id: str, actual_min: Optional[str] = Form(Non
     `quick=1` is the one-click "took about as long as planned" nudge: it records a
     reflection with `actual_min = estimate_min` so the ratio keeps learning."""
     t = task_service.get_task(db, board, task_id)
+    if t is not None and not t.done:
+        t = None  # undone in the meantime (another tab): there is no completion to describe
     if t is not None and not skip:
         if quick:
             # the focus timer passes the minutes it measured; otherwise "as planned"

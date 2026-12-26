@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.7.2 — 2026-12-26
+
+* **More accurate CalDAV busy time.** Extra dates added to a repeating event now count, custom time zones defined inside a calendar are understood, and very frequent events are no longer cut off after 500. A calendar Flowboard can't read correctly is refused instead of giving wrong times.
+* **Safer CalDAV connections.** Flowboard connects only to the exact address it has checked, and stops reading a reply that is too large or too slow.
+* **Undo restores the task's previous time.** Undoing a completion made with the focus timer now also puts back the earlier recorded time, and answers can no longer be saved for a completion that was undone.
+
 ## 2.7.1 — 2026-12-26
 
 * **Safer CalDAV sign-in.** Flowboard now sends a CalDAV login only to the server you entered. If that server points to a different one, the connection stops with an explanation instead of passing the login along.
