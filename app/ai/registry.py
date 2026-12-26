@@ -116,6 +116,20 @@ register(ProviderSpec(
     notes="Aggregator: one key reaches many vendors. Model list is large.",
 ))
 register(ProviderSpec(
+    id="venice", name="Venice AI", docs_url="https://docs.venice.ai/guides/overview", console_url="https://venice.ai/api",
+    credential_fields=[API_KEY], config_fields=[BASE_URL], default_base_url="https://api.venice.ai/api/v1",
+    capabilities=caps(tools=True, json_mode=True, vision=True, reasoning=True),
+    family_rules=[(r"venice|uncensored", "Venice"), (r"llama|qwen|deepseek|mistral|hermes", "Open models")],
+    notes="Privacy-focused OpenAI-compatible API; model availability and adult-content behavior depend on the selected model.",
+))
+register(ProviderSpec(
+    id="kyrune", name="Kyrune", docs_url="https://kyrune.com/roleplay-api", console_url="https://kyrune.com/",
+    credential_fields=[API_KEY], config_fields=[BASE_URL], default_base_url="https://kyrune.com/api/v1",
+    capabilities=caps(tools=False, json_mode=False, vision=False, reasoning=False),
+    family_rules=[(r"euryale|magnum|kunou|anubis|hanami|roleplay|character", "Roleplay"), (r"deepseek|qwen|kimi|glm", "Frontier")],
+    notes="Roleplay-focused OpenAI-compatible API with per-model presets.",
+))
+register(ProviderSpec(
     id="deepseek", name="DeepSeek", docs_url="https://api-docs.deepseek.com", console_url="https://platform.deepseek.com/api_keys",
     credential_fields=[API_KEY], config_fields=[BASE_URL], default_base_url="https://api.deepseek.com/v1",
     capabilities=caps(tools=True, json_mode=True, reasoning=True),

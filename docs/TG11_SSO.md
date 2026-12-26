@@ -115,7 +115,7 @@ Claims Flowboard consumes: `sub`, `email`, `email_verified`,
 TG11_OIDC_ISSUER=https://accounts.tg11.org
 TG11_OIDC_CLIENT_ID=flowboard
 TG11_OIDC_CLIENT_SECRET=…
-TG11_OIDC_SCOPES=openid profile email
+TG11_OIDC_SCOPES=openid profile email tg11.ai
 TG11_LOCAL_LOGIN_ENABLED=true    # flip to false once everyone is linked
 ```
 

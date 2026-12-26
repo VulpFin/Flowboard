@@ -66,6 +66,7 @@ how providers with weak tool calling still drive the assistant.
 | OpenAI | openai_compat | full; o-series/GPT-5 use `max_completion_tokens`, no temperature |
 | Anthropic | anthropic (native Messages API) | structured output via tools |
 | xAI, Groq, Together, Mistral, OpenRouter, DeepSeek, Moonshot/Kimi, Cerebras, Novita, MiniMax, GitHub Models | openai_compat | shared adapter; MiniMax & Perplexity have no model-list endpoint → catalog fallback |
+| Venice AI, Kyrune (2.7) | openai_compat | shared adapter; Kyrune is chat only (no tools or JSON mode) |
 | Google Gemini | gemini (native) | chat, tools, JSON schema, embeddings, image output |
 | Perplexity | openai_compat | no tools; JSON mode; catalog model list |
 | Cohere | cohere (native v2) | chat, tools, embeddings |
