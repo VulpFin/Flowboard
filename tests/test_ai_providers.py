@@ -16,7 +16,7 @@ from app.services import boards as board_service
 
 
 def test_registry_covers_requested_providers():
-    for pid in ["openai", "anthropic", "xai", "groq", "github_models", "together", "mistral", "openrouter", "deepseek", "moonshot", "cerebras", "gemini", "perplexity", "cohere", "stability", "novita", "minimax", "replicate", "octoai"]:
+    for pid in ["openai", "anthropic", "xai", "groq", "github_models", "together", "mistral", "openrouter", "deepseek", "moonshot", "cerebras", "gemini", "perplexity", "cohere", "stability", "novita", "minimax", "replicate", "octoai", "venice", "kyrune"]:
         assert pid in PROVIDERS, pid
     assert parse_model_ref("openai:gpt-5") == ("openai", "gpt-5")
     assert parse_model_ref("replicate:owner/model:abc123") == ("replicate", "owner/model:abc123")

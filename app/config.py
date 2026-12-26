@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     TG11_OIDC_ISSUER: str = ""
     TG11_OIDC_CLIENT_ID: str = ""
     TG11_OIDC_CLIENT_SECRET: str = ""
-    TG11_OIDC_SCOPES: str = "openid profile email"
+    TG11_OIDC_SCOPES: str = "openid profile email tg11.ai"
     TG11_OIDC_LOGIN_LABEL: str = "Sign in with TG11"
     TG11_LOCAL_LOGIN_ENABLED: bool = True
 

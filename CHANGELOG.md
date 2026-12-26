@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.7.0 — 2026-11-01
+
+* **Venice AI and Kyrune providers.** Members can now connect Venice AI and Kyrune through the encrypted AI credential store, discover their available models, and use them in the assistant and enrichment features.
+* **TG11 AI vault sync.** The new providers are included when syncing credentials through the trusted tg11.ai vault integration.
+
 ## 2.6.8 — 2026-10-26
 
 * **Undo an accidental completion.** The reflection panel that appears after Done now carries an Undo button, and every board has a "Recently completed" shelf at the foot listing the last few closed tasks, each with its own Undo. Reopening this way also gives back the completion that Done counted, so a mis-click no longer inflates the calibration profile. Previously a completed task was filtered out of every column with no route back.

@@ -84,7 +84,7 @@ class OpenAICompatAdapter(ProviderAdapter):
                 body["tool_choice"] = req.tool_choice
             elif req.tool_choice:
                 body["tool_choice"] = {"type": "function", "function": {"name": req.tool_choice}}
-        if req.json_schema and self.get_capabilities(req.model).json_mode and self.spec.id in ("openai", "github_models", "xai", "groq", "openrouter", "together", "mistral", "cerebras", "novita"):
+        if req.json_schema and self.get_capabilities(req.model).json_mode and self.spec.id in ("openai", "github_models", "xai", "groq", "openrouter", "together", "mistral", "cerebras", "novita", "venice"):
             body["response_format"] = {"type": "json_schema", "json_schema": {"name": "result", "schema": req.json_schema, "strict": False}}
         elif (req.json_mode or req.json_schema) and self.get_capabilities(req.model).json_mode:
             body["response_format"] = {"type": "json_object"}
