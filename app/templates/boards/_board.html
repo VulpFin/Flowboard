@@ -101,5 +101,5 @@
     </ul>
   </details>
   {% endif %}
-  {% if reflect_task %}{% include "boards/_reflect.html" %}{% endif %}
+  {% if reflect_task or undone %}{% include "boards/_reflect.html" %}{% endif %}
 </section>

@@ -248,6 +248,36 @@ def cmd_rotate(_args) -> int:
     return 0
 
 
+def _find_board_for_agent(db, user, wanted: str):
+    """The board `wanted` names for this user, or None.  Raises ValueError when
+    it is ambiguous or read-only.
+
+    The user's own boards always win, so a board somebody shared with them can
+    never catch tasks meant for a board of theirs with the same name.
+    """
+    from .models import BoardRole
+    from .services import boards
+
+    if "~" in wanted or (len(wanted) == 36 and wanted.count("-") == 4):
+        try:
+            return boards.get_board_for_user(db, user, wanted, require=BoardRole.EDITOR)
+        except boards.BoardNotFound:
+            return None
+        except boards.BoardAccessDenied:
+            raise ValueError(f"{user.username} can view {wanted!r} but not add tasks to it")
+    available = boards.list_boards_for_user(db, user, include_archived=True)
+    own = [b for b in available if b.owner_id == user.id]
+    shared = [b for b in available if b.owner_id != user.id]
+    for group in (own, shared):
+        matches = [b for b in group if b.slug == wanted] or [b for b in group if b.name.lower() == wanted.lower()]
+        if len(matches) > 1:
+            refs = ", ".join(boards.ref_for(b, user) for b in matches)
+            raise ValueError(f"more than one board matches {wanted!r}; use one of: {refs}")
+        if matches:
+            return _find_board_for_agent(db, user, matches[0].id)
+    return None
+
+
 def cmd_add_task(args) -> int:
     """Create tasks through the normal task pipeline, on behalf of an agent.
 
@@ -303,53 +333,57 @@ def cmd_add_task(args) -> int:
         return 2
 
     created = []
-    with session_scope() as db:
-        user = auth.get_user_by_email(db, user_ref) or auth.get_user_by_username(db, user_ref)
-        if user is None:
-            print(f"add-task: no user matching {user_ref!r}", file=sys.stderr)
-            return 2
-        auth.ensure_profile(db, user)
+    try:
+        with session_scope() as db:
+            user = auth.get_user_by_email(db, user_ref) or auth.get_user_by_username(db, user_ref)
+            if user is None:
+                print(f"add-task: no user matching {user_ref!r}", file=sys.stderr)
+                return 2
+            auth.ensure_profile(db, user)
 
-        if args.board:
-            wanted = args.board.strip()
-            available = boards.list_boards_for_user(db, user, include_archived=True)
-            board = next((b for b in available if b.name.lower() == wanted.lower() or b.slug == wanted), None)
-            if board is None:
-                if not args.create_board:
-                    print(f"add-task: {user.username} has no board matching {wanted!r}. Nothing was created.", file=sys.stderr)
-                    print("", file=sys.stderr)
-                    print("Boards that do exist (name / slug):", file=sys.stderr)
-                    for b in available:
-                        print(f"  {b.name}  /  {b.slug}", file=sys.stderr)
-                    print("", file=sys.stderr)
-                    print(f"If {wanted!r} is meant to be a new board, check with the owner first,", file=sys.stderr)
-                    print("then re-run the identical command with --create-board added.", file=sys.stderr)
-                    return 2
-                board = boards.create_board(db, user, name=wanted, description=f"Created by agent {agent}")
-        else:
-            board = auth.ensure_default_board(db, user)
+            if args.board:
+                wanted = args.board.strip()
+                available = boards.list_boards_for_user(db, user, include_archived=True)
+                board = _find_board_for_agent(db, user, wanted)
+                if board is None:
+                    if not args.create_board:
+                        print(f"add-task: {user.username} has no board matching {wanted!r}. Nothing was created.", file=sys.stderr)
+                        print("", file=sys.stderr)
+                        print("Boards that do exist (name / slug):", file=sys.stderr)
+                        for b in available:
+                            print(f"  {b.name}  /  {boards.ref_for(b, user)}", file=sys.stderr)
+                        print("", file=sys.stderr)
+                        print(f"If {wanted!r} is meant to be a new board, check with the owner first,", file=sys.stderr)
+                        print("then re-run the identical command with --create-board added.", file=sys.stderr)
+                        return 2
+                    board = boards.create_board(db, user, name=wanted, description=f"Created by agent {agent}")
+            else:
+                board = auth.ensure_default_board(db, user)
 
-        for item in items:
-            task = task_service.create_task(db, board, item, actor_id=user.id, actor_kind="ai")
-            task_service.log_activity(
-                db, board,
-                task_id=task.id,
-                actor_id=user.id,
-                actor_kind="ai",
-                action="agent-added",
-                summary=f"Added by agent {agent}",
-                data={"agent": agent, "via": "cli add-task"},
-            )
-            created.append({
-                "id": task.id,
-                "title": task.title,
-                "board": board.slug,
-                "contexts": list(task.contexts or []),
-                "importance": task.importance,
-                "estimate_min": task.estimate_min,
-                "due": task.due,
-            })
-        db.flush()
+            for item in items:
+                task = task_service.create_task(db, board, item, actor_id=user.id, actor_kind="ai")
+                task_service.log_activity(
+                    db, board,
+                    task_id=task.id,
+                    actor_id=user.id,
+                    actor_kind="ai",
+                    action="agent-added",
+                    summary=f"Added by agent {agent}",
+                    data={"agent": agent, "via": "cli add-task"},
+                )
+                created.append({
+                    "id": task.id,
+                    "title": task.title,
+                    "board": board.slug,
+                    "contexts": list(task.contexts or []),
+                    "importance": task.importance,
+                    "estimate_min": task.estimate_min,
+                    "due": task.due,
+                })
+            db.flush()
+    except ValueError as exc:  # raised inside the session, so nothing was saved
+        print(f"add-task: {exc}. Nothing was created.", file=sys.stderr)
+        return 2
 
     if args.json:
         print(json.dumps({"ok": True, "agent": agent, "created": created}, indent=2, default=str))
@@ -391,7 +425,7 @@ def main(argv=None) -> int:
     sub.add_parser("rotate-credential-keys").set_defaults(fn=cmd_rotate)
     at = sub.add_parser("add-task", help="create a task on a board through the normal pipeline (for agents and scripts)")
     at.add_argument("--user", help="email or username of the board owner (default: $FLOWBOARD_AGENT_USER)")
-    at.add_argument("--board", help="board name or slug (default: the user's default board)")
+    at.add_argument("--board", help="board name, slug or owner~slug (default: the user's default board)")
     at.add_argument("--create-board", action="store_true", dest="create_board", help="create the board if it does not already exist")
     at.add_argument("--title", help="task title")
     at.add_argument("--description", default="", help="task description")
