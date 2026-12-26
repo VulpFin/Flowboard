@@ -257,6 +257,12 @@ def get_or_create_user_for_identity(
                 "Your TG11 email is not verified, so it cannot be linked to the existing Flowboard "
                 "account with the same address. Sign in with your Flowboard password and link TG11 from Settings → Security."
             )
+        if user.email_verified_at is None:
+            # TG11 proved the address, but whoever made this account never did.
+            raise AuthError(
+                "A Flowboard account with that address already exists, but the address was never confirmed on it. "
+                "Sign in with your Flowboard password and link TG11 from Settings → Security."
+            )
     else:
         base = normalize_username(preferred_username) or email.split("@")[0] if email else f"user{secrets.token_hex(3)}"
         base = re.sub(r"[^a-z0-9_.]", "", base)[:26] or f"user{secrets.token_hex(3)}"

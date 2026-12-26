@@ -73,7 +73,8 @@ Linking rules implemented in `services/auth.get_or_create_user_for_identity`:
 
 1. existing link for `(provider, sub)` → that user;
 2. else a local user with the **same email** is linked **only if the IdP asserts
-   `email_verified=true`**; an unverified email never links — the user is told
+   `email_verified=true` and the local account has `email_verified_at` set**;
+   if either side is unverified it never links — the user is told
    to sign in locally and link from *Settings → Security* (explicit
    confirmation);
 3. else a new local user is created (SSO-only, no password).
