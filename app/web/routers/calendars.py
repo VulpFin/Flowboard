@@ -5,8 +5,10 @@ push task to calendar, subscription feeds."""
 from __future__ import annotations
 
 import secrets
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import Response
@@ -17,6 +19,7 @@ from ...calendars import feeds, ics
 from ...calendars import links as cal_links
 from ...calendars import busy as calendar_busy
 from ...calendars.providers import CALENDAR_PROVIDERS, CalendarProviderError, get_provider, pkce_pair, public_error_message
+from ...calendars.caldav import CalDAVError
 from ...config import settings
 from ...db import get_db
 from ...models import Board, User
@@ -54,13 +57,29 @@ def connect_explainer(request: Request, provider: str, user: User = Depends(deps
 
 
 @router.post("/calendar/connect/{provider}", dependencies=[Depends(deps.csrf_protect)])
-def connect_start(provider: str, user: User = Depends(deps.get_current_user)):
+def connect_start(provider: str, request: Request, action: str = Form("connect"), server_url: str = Form(""), username: str = Form(""), password: str = Form(""), calendar_url: str = Form(""), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     try:
         prov = get_provider(provider)
     except CalendarProviderError:
         raise HTTPException(404, "Unknown calendar provider")
     if not prov.configured:
         return deps.redirect(f"/settings/calendars?err={prov.name}+is+not+configured+on+this+server")
+    if provider == "caldav":
+        try:
+            token, account, calendars = prov.connect(server_url, username, password, calendar_url, development=settings.is_dev)
+        except CalDAVError as exc:
+            if action == "test":
+                return deps.render(request, "calendars/connect.html", {"provider": prov, "caldav_form": {"server_url": server_url, "username": username, "calendar_url": calendar_url}, "caldav_error": exc.public_message}, db=db)
+            return deps.redirect(f"/settings/calendars?err={quote_plus(exc.public_message)}")
+        if action == "test":
+            return deps.render(request, "calendars/connect.html", {"provider": prov, "caldav_form": {"server_url": server_url, "username": username, "calendar_url": calendar_url}, "caldav_result": calendars}, db=db)
+        conn = cal_links.store_connection(db, user, provider, token, account, prov.scopes)
+        conn.calendars_cache_json = json.dumps(calendars)
+        primary = next((cal for cal in calendars if cal.get("primary")), calendars[0] if calendars else None)
+        if primary:
+            conn.target_calendar_id, conn.target_calendar_name = primary["id"], primary["name"]
+        db.flush()
+        return deps.redirect(f"/settings/calendars?msg={quote_plus(prov.name + ' connected')}")
     verifier, challenge = pkce_pair()
     state = secrets.token_urlsafe(24)
     resp = deps.redirect(prov.authorize_url(state, challenge))

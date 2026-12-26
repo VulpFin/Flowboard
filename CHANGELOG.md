@@ -1,9 +1,20 @@
 # Changelog
 
+## 2.7.1 — 2026-12-26
+
+* **Safer CalDAV sign-in.** Flowboard now sends a CalDAV login only to the server you entered. If that server points to a different one, the connection stops with an explanation instead of passing the login along.
+* **More accurate CalDAV busy time.** Moved or cancelled dates of a repeating event no longer keep the original time blocked, events with no end time no longer block a whole day, and planning ranges longer than 31 days now include the calendar. Repeating events that take too long to work out can no longer hang a request.
+* **More reliable Undo.** Undo now confirms that the task is open again, removes any answers you saved about that completion, and can no longer take away an earlier completion if it is pressed twice.
+* **`app.cli add-task` picks the right board.** Your own board always wins over a shared one with the same name, and boards you can only view are refused.
+
 ## 2.7.0 — 2026-11-01
 
 * **Venice AI and Kyrune providers.** Members can now connect Venice AI and Kyrune through the encrypted AI credential store, discover their available models, and use them in the assistant and enrichment features.
 * **TG11 AI vault sync.** The new providers are included when syncing credentials through the trusted tg11.ai vault integration.
+
+## 2.6.9 — 2026-11-01
+
+* **Read-only CalDAV calendars.** Added user-owned CalDAV/SOGo discovery, encrypted credentials, calendar selection, bounded busy-time availability, SSRF/TLS protections, and a test-connection flow. Remote event writes remain disabled for the Phase 1 provider.
 
 ## 2.6.8 — 2026-10-26
 
