@@ -238,9 +238,17 @@ def undo_completion(db: Session, board: Board, task: Task, *, actor_id: Optional
 
     complete_task() counts every completion, because repeat-completions feed the
     calibration profile.  An undo therefore has to give that count back, or a
-    mis-click permanently inflates how often this task appears to get done.
+    mis-click permanently inflates how often this task appears to get done.  Any
+    answers saved about this completion go too; earlier ones are kept.  Undoing a
+    task that is already open (a double click, another tab) changes nothing.
     """
+    from . import reflections as reflection_service
+
     assert task.board_id == board.id
+    if not task.done:
+        return task
+    if task.completed_at is not None:
+        reflection_service.discard_since(db, task, task.completed_at)
     task.done = False
     task.status = "open"
     task.completed_at = None
