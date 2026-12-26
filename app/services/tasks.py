@@ -207,15 +207,20 @@ def update_task(db: Session, board: Board, task: Task, patch: Dict[str, Any], *,
     return task
 
 
-def complete_task(db: Session, board: Board, task: Task, *, actor_id: Optional[str] = None, actor_kind: str = "user", done: bool = True) -> Task:
+def complete_task(db: Session, board: Board, task: Task, *, actor_id: Optional[str] = None, actor_kind: str = "user", done: bool = True, timed_min: Optional[int] = None) -> Task:
+    """`timed_min` is the focus timer's measurement.  The value it replaces is
+    kept in the activity log so that undo_completion() can put it back."""
     assert task.board_id == board.id
+    data = {"previous_actual_min": task.last_actual_min} if done else None
+    if done and timed_min:
+        task.last_actual_min = timed_min
     task.done = done
     task.status = "done" if done else "open"
     task.completed_at = utcnow() if done else None
     if done:
         task.completions = (task.completions or 0) + 1
     db.flush()
-    log_activity(db, board, task_id=task.id, actor_id=actor_id, actor_kind=actor_kind, action="completed" if done else "reopened", summary=f"{'Completed' if done else 'Reopened'} “{task.title}”")
+    log_activity(db, board, task_id=task.id, actor_id=actor_id, actor_kind=actor_kind, action="completed" if done else "reopened", summary=f"{'Completed' if done else 'Reopened'} “{task.title}”", data=data)
     return task
 
 
@@ -249,6 +254,15 @@ def undo_completion(db: Session, board: Board, task: Task, *, actor_id: Optional
         return task
     if task.completed_at is not None:
         reflection_service.discard_since(db, task, task.completed_at)
+    completion = db.scalar(
+        select(TaskActivity)
+        .where(TaskActivity.task_id == task.id, TaskActivity.action == "completed")
+        .order_by(TaskActivity.created_at.desc())
+        .limit(1)
+    )
+    data = json.loads(completion.data_json or "{}") if completion is not None else {}
+    if "previous_actual_min" in data:  # not logged before 2.7.2
+        task.last_actual_min = data["previous_actual_min"]
     task.done = False
     task.status = "open"
     task.completed_at = None
