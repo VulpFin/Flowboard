@@ -31,11 +31,11 @@ Deploy a new version:
 cd /var/www/Flowboard && sudo -u flowboard .venv/bin/python -m app.cli backup
 
 # 2. on your machine (WSL): copy a clean clone, not your working folder
-git clone --depth 1 --branch master https://github.com/VulpFin/Flowboard.git /tmp/flowboard-release
-cd /tmp/flowboard-release
+REL=$(mktemp -d)    # a new folder each time, so an old release is never copied
+git clone --depth 1 --branch master https://github.com/VulpFin/Flowboard.git "$REL"
 copy() { rsync -az --itemize-changes --chown=root:root --chmod=D755,F644 \
       --exclude .git --exclude .venv --exclude data --exclude .env --exclude __pycache__ \
-      "$@" ./ root@198.74.54.235:/var/www/Flowboard/; }
+      "$@" "${REL:?}/" root@198.74.54.235:/var/www/Flowboard/; }
 copy --dry-run      # lists what would change; check it before going on
 copy
 
