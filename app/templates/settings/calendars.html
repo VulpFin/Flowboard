@@ -5,10 +5,10 @@
   <h3>Connected accounts</h3>
   {% for c in connections %}
   <div class="conn">
-    <b>{{ 'CalDAV (mailcow / SOGo)' if c.provider == 'caldav' else c.provider|capitalize }}</b> · {{ c.account_email }} · <span class="tag {{ 'ok' if c.status == 'connected' else 'bad' }}">{{ c.status }}</span>{% if c.provider == 'caldav' %} <span class="muted small">read-only</span>{% endif %}{% if c.status_message %} <span class="muted small">{{ c.status_message }}</span>{% endif %}
+    <b>{{ 'CalDAV (mailcow / SOGo)' if c.provider == 'caldav' else c.provider|capitalize }}</b> · {{ c.account_email }} · <span class="tag {{ 'ok' if c.status == 'connected' else 'bad' }}">{{ c.status }}</span>{% if not c.can_write %} <span class="muted small">read-only</span>{% endif %}{% if c.status_message %} <span class="muted small">{{ c.status_message }}</span>{% endif %}
     <form method="post" action="/calendar/connections/{{ c.id }}/target" class="row">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label>Target calendar <select name="calendar_id">{% for cal in cached.get(c.id, []) %}<option value="{{ cal.id }}" {% if cal.id == c.target_calendar_id %}selected{% endif %}>{{ cal.name }}{% if cal.primary %} (primary){% endif %}</option>{% endfor %}</select></label>
+      <label>Target calendar <select name="calendar_id">{% for cal in cached.get(c.id, []) %}<option value="{{ cal.id }}" {% if cal.id == c.target_calendar_id %}selected{% endif %}>{{ cal.name }}{% if cal.primary %} (primary){% endif %}{% if cal.writable is defined and not cal.writable %} (can't add events){% endif %}</option>{% endfor %}</select></label>
       <button type="submit">Save</button>
     </form>
     <form method="post" action="/calendar/connections/{{ c.id }}/busy" class="row">
@@ -17,6 +17,19 @@
       <button class="mini">Save</button>
       {% if c.busy_fetched_at %}<span class="muted small">busy times cached {{ c.busy_fetched_at.strftime('%H:%M') }} UTC</span>{% endif %}
     </form>
+    {% if c.provider == 'caldav' %}
+    <form method="post" action="/calendar/connections/{{ c.id }}/writes" class="row">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% if c.can_write %}
+      <span class="muted small">Flowboard can add tasks to this calendar as events, and change or delete those events.</span>
+      <button class="mini">Stop adding events</button>
+      {% else %}
+      <input type="hidden" name="allow" value="1">
+      <span class="muted small">Flowboard only reads busy times. It can also add the tasks you choose as events, and keep those events up to date. It never changes your other events.</span>
+      <button class="mini">Allow adding events</button>
+      {% endif %}
+    </form>
+    {% endif %}
     <div class="row">
       <form method="post" action="/calendar/connections/{{ c.id }}/refresh"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button>Refresh calendars</button></form>
       <button type="button" hx-get="/calendar/connections/{{ c.id }}/availability" hx-target="#availability-{{ c.id }}" hx-swap="innerHTML">Show availability</button>
@@ -31,7 +44,7 @@
     {% if p.configured %}<a class="btn primary" href="/calendar/connect/{{ p.id }}">Connect {{ p.name }}</a>{% else %}<span class="btn disabled" title="Set the OAuth client id/secret in the server .env to enable">{{ p.name }} (not configured on server)</span>{% endif %}
   {% endfor %}
   </div>
-  <p class="muted small">OAuth tokens and CalDAV secrets are encrypted at rest and stay server-side. Google and Microsoft support explicit task event writes. CalDAV is currently read-only: it lists calendars and contributes private busy intervals, but does not create, update, or delete remote events. <a href="/third-party-services">Read provider details</a>.</p>
+  <p class="muted small">OAuth tokens and CalDAV secrets are encrypted at rest and stay server-side. Flowboard adds an event only when you press + Calendar on a task, then keeps that event up to date. CalDAV calendars are read-only until you allow adding events. <a href="/third-party-services">Read provider details</a>.</p>
 </section>
 <section class="panel">
   <h3>Subscription feeds (Apple Calendar, Outlook, Thunderbird, Google “from URL”)</h3>

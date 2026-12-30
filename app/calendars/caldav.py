@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2025-2026 TG11
-"""Small, defensive CalDAV client used by the read-only Phase 1 adapter.
+"""Small, defensive CalDAV client: busy time, and events made from tasks.
 
 The client deliberately does not follow redirects implicitly.  Every URL used
 for a request is validated and resolved again, and the connection goes to the
 address that passed the check, which keeps a user-controlled calendar endpoint
 from becoming an arbitrary internal HTTP probe.
+
+Writes only ever touch events Flowboard created: their names are made from the
+task's id, and each request carries the version (ETag) it is meant to replace.
 """
 from __future__ import annotations
 
@@ -19,7 +22,7 @@ import sys
 import time
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import quote, urljoin, urlparse
 from zoneinfo import ZoneInfo
 
@@ -28,7 +31,9 @@ from defusedxml import ElementTree as DefusedET
 from dateutil.rrule import rrulestr
 from dateutil.tz import tzical
 
-from .providers import CalendarProvider, CalendarProviderError
+from ..models.calendar import CALDAV_READ_ONLY
+from .ics import _esc, _fold, PRODID
+from .providers import CalendarEventDetached, CalendarEventGone, CalendarProvider, CalendarProviderError
 
 MAX_RESPONSE_BYTES = 2_000_000
 MAX_QUERY_DAYS = 31  # one server request; longer ranges are split
@@ -40,14 +45,21 @@ MAX_RESPONSE_SEC = 30.0  # whole response; the timeout above restarts with every
 DAV_NS = "DAV:"
 CAL_NS = "urn:ietf:params:xml:ns:caldav"
 CARD_NS = "http://calendarserver.org/ns/"
+MAX_CALENDAR_URL = 255  # what the database column holds; a cut-off address is a wrong one
+EVENT_NAME = re.compile(r"flowboard-([0-9a-f-]{8,80})\.ics")
+# What Flowboard rewrites in its own events. The rest, such as reminders, is the user's.
+OWNED_PROPERTIES = {"SUMMARY", "DESCRIPTION", "X-ALT-DESC", "DTSTART", "DTEND", "DURATION", "DTSTAMP", "LAST-MODIFIED", "SEQUENCE", "X-MICROSOFT-CDO-ALLDAYEVENT"}
+# Changing a repeating event would change every date, and changing one with guests
+# makes many servers email them.
+DETACHING_PROPERTIES = {"RRULE", "RDATE", "EXDATE", "RECURRENCE-ID", "ATTENDEE"}
 
 
 class CalDAVError(CalendarProviderError):
     """Provider error with a safe, user-facing explanation."""
 
-    def __init__(self, message: str, public_message: str, *, reauth: bool = False):
-        super().__init__(message, reauth=reauth)
-        self.public_message = public_message
+    def __init__(self, message: str, public_message: str, *, reauth: bool = False, status: int = 0):
+        super().__init__(message, public_message, reauth=reauth)
+        self.status = status
 
 
 def _local_name(tag: str) -> str:
@@ -354,11 +366,89 @@ def _expand_events(ics_text: str, start: datetime, end: datetime, deadline: floa
     return output
 
 
+# --- writing events ---------------------------------------------------------
+
+def _clean(text: str) -> str:
+    """Escaped property text. Control characters could end the line early."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    return _esc(re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text))
+
+
+def _utc_range(ev: Dict[str, Any]) -> Tuple[datetime, datetime]:
+    try:
+        zone: Any = ZoneInfo(ev.get("timezone") or "UTC")
+    except Exception:
+        zone = timezone.utc  # as services.clock does
+    start, end = (ev[key].replace(tzinfo=zone).astimezone(timezone.utc) for key in ("start", "end"))
+    if end <= start:  # the start falls in the hour that the clocks skip
+        start = end - (ev["end"] - ev["start"])
+    return start, end
+
+
+def _event_lines(ev: Dict[str, Any], sequence: int) -> List[str]:
+    if ev["all_day"]:
+        times = [f"DTSTART;VALUE=DATE:{ev['start']:%Y%m%d}", f"DTEND;VALUE=DATE:{ev['end']:%Y%m%d}"]
+    else:
+        start, end = _utc_range(ev)
+        times = [f"DTSTART:{start:%Y%m%dT%H%M%SZ}", f"DTEND:{end:%Y%m%dT%H%M%SZ}"]
+    now = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
+    return [f"DTSTAMP:{now}", f"LAST-MODIFIED:{now}", f"SEQUENCE:{sequence}", *times,
+            f"SUMMARY:{_clean(ev['summary'])}", f"DESCRIPTION:{_clean(ev.get('description', ''))}"]
+
+
+def _document(lines: List[str]) -> str:
+    return "\r\n".join(_fold(line) for line in lines if line) + "\r\n"
+
+
+def _new_event(uid: str, ev: Dict[str, Any]) -> str:
+    # Free, not busy: the planner already counts the task itself.
+    return _document(["BEGIN:VCALENDAR", "VERSION:2.0", f"PRODID:{PRODID}", "CALSCALE:GREGORIAN", "BEGIN:VEVENT", f"UID:{uid}",
+                      *_event_lines(ev, 0), "TRANSP:TRANSPARENT", "END:VEVENT", "END:VCALENDAR"])
+
+
+def _own_event(text: str, uid: str) -> Tuple[List[str], int, List[int], int]:
+    """(lines, index of BEGIN:VEVENT, indexes Flowboard rewrites, sequence) of an
+    event that is still Flowboard's to change."""
+    lines = _unfold_ics(text.lstrip("\ufeff"))
+    path: List[str] = []
+    begins: List[int] = []
+    owned: List[int] = []
+    sequence, found_uid = 0, ""
+    for index, line in enumerate(lines):
+        name = re.split("[;:]", line, maxsplit=1)[0].strip().upper()
+        value = line.partition(":")[2].strip()
+        if name == "BEGIN":
+            path.append(value.upper())
+            if path == ["VCALENDAR", "VEVENT"]:
+                begins.append(index)
+        elif name == "END":
+            if path:
+                path.pop()
+        elif path == ["VCALENDAR", "VEVENT"]:
+            if name in DETACHING_PROPERTIES:
+                raise CalendarEventDetached("repeats or has guests", "This event now repeats or has guests, so Flowboard leaves it alone. Change or delete it in your calendar.")
+            if name in OWNED_PROPERTIES:
+                owned.append(index)
+            if name == "SEQUENCE" and value.isdigit():
+                sequence = int(value[:9])
+            elif name == "UID":
+                found_uid = value
+    if len(begins) != 1 or found_uid != uid:
+        raise CalDAVError("not the event Flowboard made", "The calendar has a different event where Flowboard's should be, so nothing was changed.")
+    return lines, begins[0], owned, sequence
+
+
+def _changed_event(text: str, uid: str, ev: Dict[str, Any]) -> str:
+    lines, begin, owned, sequence = _own_event(text, uid)
+    skip = set(owned)
+    kept = [line for index, line in enumerate(lines) if index > begin and index not in skip]
+    return _document(lines[:begin + 1] + _event_lines(ev, sequence + 1) + kept)
+
+
 class CalDAVProvider(CalendarProvider):
     id = "caldav"
     name = "CalDAV (mailcow / SOGo)"
-    scopes = "caldav read-only"
-    supports_writes = False
+    scopes = CALDAV_READ_ONLY  # what a connection gets unless the user allows more
 
     @property
     def configured(self) -> bool:
@@ -373,7 +463,8 @@ class CalDAVProvider(CalendarProvider):
         raw = f"{token.get('username', '')}:{token.get('password', '')}".encode()
         return {"Authorization": "Basic " + base64.b64encode(raw).decode("ascii"), "User-Agent": "Flowboard-CalDAV/1"}
 
-    def _request(self, token: Dict[str, Any], method: str, url: str, *, headers: Optional[Dict[str, str]] = None, content: str = "") -> httpx.Response:
+    def _request(self, token: Dict[str, Any], method: str, url: str, *, headers: Optional[Dict[str, str]] = None, content: str = "", event: bool = False) -> httpx.Response:
+        """`event`: the request reads or changes one of Flowboard's own events."""
         development = bool(token.get("development"))
         current = validate_url(url, development=development)
         allowed = _allowed_origins(token)
@@ -391,20 +482,25 @@ class CalDAVProvider(CalendarProvider):
                 response = self._send(client, method, current, request_headers, content, development)
                 if response.status_code in {301, 302, 303, 307, 308}:
                     location = response.headers.get("location")
-                    if not location:
+                    # only 307 and 308 promise that the same request is repeated
+                    if not location or (method in {"PUT", "DELETE"} and response.status_code not in {307, 308}):
                         break
                     current = validate_url(urljoin(current, location), development=development)
                     continue
+                if event and response.status_code == 403:
+                    raise CalDAVError("write refused", "The calendar server does not let Flowboard change this calendar. Choose another one in Settings → Calendars, or check your permissions.", status=403)
                 if response.status_code in {401, 403}:
                     raise CalDAVError("authorization failed", "The calendar server rejected these credentials or permissions.", reauth=True)
                 if response.status_code >= 400:
-                    if response.status_code == 404:
+                    if event and response.status_code == 412:
+                        msg = "The event was changed in the calendar at the same moment. Try again."
+                    elif response.status_code == 404:
                         msg = "The calendar URL was not found. Check the server or SOGo calendar URL."
                     elif response.status_code == 405:
                         msg = "This server does not support the required CalDAV operation at that URL."
                     else:
                         msg = "The calendar server returned an error. Check the URL and account permissions."
-                    raise CalDAVError(f"HTTP {response.status_code}", msg)
+                    raise CalDAVError(f"HTTP {response.status_code}", msg, status=response.status_code)
                 return response
         raise CalDAVError("redirect failure", "The calendar server returned an unsafe or incomplete redirect.")
 
@@ -430,7 +526,7 @@ class CalDAVProvider(CalendarProvider):
                             raise CalDAVError("response too large", "The calendar server returned more data than Flowboard allows.")
                         if time.monotonic() > deadline:
                             raise CalDAVError("response too slow", "The calendar server took too long to answer.")
-                    kept = {k: v for k, v in response.headers.items() if k in ("content-type", "location")}
+                    kept = {k: v for k, v in response.headers.items() if k in ("content-type", "location", "etag")}
                     return httpx.Response(response.status_code, headers=kept, content=bytes(body))
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                 if index + 1 == len(addresses):
@@ -502,7 +598,7 @@ class CalDAVProvider(CalendarProvider):
     def _list(self, token: Dict[str, Any]) -> List[Dict[str, Any]]:
         home = token.get("calendar_home_set") or self._discover_home(token)
         token["calendar_home_set"] = home
-        body = '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/"><d:prop><d:displayname/><d:resourcetype/><c:calendar-description/><c:supported-calendar-component-set/><c:calendar-timezone/><cs:calendar-color/></d:prop></d:propfind>'
+        body = '<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/"><d:prop><d:displayname/><d:resourcetype/><c:calendar-description/><c:supported-calendar-component-set/><c:calendar-timezone/><cs:calendar-color/><d:current-user-privilege-set/></d:prop></d:propfind>'
         rows = self._propfind(token, home, body, depth="1")
         out: List[Dict[str, Any]] = []
         for href, item in rows:
@@ -511,13 +607,29 @@ class CalDAVProvider(CalendarProvider):
                 continue
             if _origin(urljoin(home, href)) not in _allowed_origins(token):
                 continue
+            calendar_id = validate_url(urljoin(home, href), development=bool(token.get("development")))
+            if len(calendar_id) > MAX_CALENDAR_URL:
+                continue
             display = _child(item, "displayname")
-            out.append({"id": validate_url(urljoin(home, href), development=bool(token.get("development")))[:255], "name": ((display.text if display is not None else "") or "Calendar")[:255], "primary": not out})
-        if not out:
+            out.append({"id": calendar_id, "name": ((display.text if display is not None else "") or "Calendar")[:255], "primary": False, "writable": self._takes_events(item)})
+        if out:
+            next((c for c in out if c["writable"]), out[0])["primary"] = True
+        else:
             out = self._sogo_api_calendars(token)
         if not out:
             raise CalDAVError("no calendars", "No readable calendars were found for this account.")
         return out
+
+    @staticmethod
+    def _takes_events(item) -> bool:
+        """False if the server says events cannot be added here; many say nothing."""
+        components = _child(item, "supported-calendar-component-set")
+        names = {(child.get("name") or "").upper() for child in components} if components is not None else set()
+        if names and "VEVENT" not in names:
+            return False  # a task list
+        privileges = _child(item, "current-user-privilege-set")
+        granted = {_local_name(node.tag) for node in privileges.iter()} if privileges is not None else set()
+        return "privilege" not in granted or bool(granted & {"all", "write", "write-content", "bind"})
 
     def _sogo_api_calendars(self, token: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Use SOGo's authenticated UserFolder API when DAV listing is sparse."""
@@ -545,12 +657,12 @@ class CalDAVProvider(CalendarProvider):
             if parsed.netloc == endpoint.netloc and parsed.scheme in {"http", "https"}:
                 raw_url = parsed._replace(scheme=endpoint.scheme).geturl()
             try:
-                calendar_id = validate_url(raw_url, development=bool(token.get("development")))[:255]
+                calendar_id = validate_url(raw_url, development=bool(token.get("development")))
             except CalDAVError:
                 continue
-            if _origin(calendar_id) not in _allowed_origins(token):
+            if len(calendar_id) > MAX_CALENDAR_URL or _origin(calendar_id) not in _allowed_origins(token):
                 continue
-            out.append({"id": calendar_id, "name": str(item.get("name") or "Calendar")[:255], "primary": not out})
+            out.append({"id": calendar_id, "name": str(item.get("name") or "Calendar")[:255], "primary": not out, "writable": True})
         return out
 
     def connect(self, server_url: str, username: str, password: str, calendar_url: str = "", *, development: bool = False) -> Tuple[Dict[str, Any], Dict[str, str], List[Dict[str, Any]]]:
@@ -600,14 +712,90 @@ class CalDAVProvider(CalendarProvider):
                 raise CalDAVError("invalid calendar data", "The calendar server returned invalid event data.") from exc
         return calendars
 
-    def create_event(self, token, calendar_id, ev):
-        raise CalendarProviderError("CalDAV event writes are not enabled yet")
+    # Events are addressed by the name Flowboard gave them inside the calendar,
+    # so a stored id can never point anywhere else on the server.
 
-    def update_event(self, token, calendar_id, event_id, ev):
-        raise CalendarProviderError("CalDAV event writes are not enabled yet")
+    @staticmethod
+    def _event(calendar_id: str, event_id: str) -> Tuple[str, str]:
+        """(URL, UID) of a Flowboard event."""
+        match = EVENT_NAME.fullmatch(event_id)
+        if not match or not calendar_id:
+            raise CalDAVError("invalid event name", "Flowboard could not find this event's place in the calendar.")
+        return calendar_id.rstrip("/") + "/" + event_id, f"task-{match.group(1)}@flowboard.fyi"
 
-    def delete_event(self, token, calendar_id, event_id):
-        raise CalendarProviderError("CalDAV event writes are not enabled yet")
+    def _read_event(self, token: Dict[str, Any], url: str) -> Tuple[str, str]:
+        """(iCalendar text, value for If-Match)
+
+        If-Match needs a strong tag.  Without one a write could undo a change the
+        user made a moment ago, so it is refused rather than sent unprotected.
+        """
+        # uncompressed, because some web servers weaken the ETag of a compressed reply
+        headers = {"Accept": "text/calendar", "Accept-Encoding": "identity"}
+        try:
+            response = self._request(token, "GET", url, headers=headers, event=True)
+            etag = response.headers.get("etag", "")
+            if not etag.startswith('"'):
+                # A proxy may have changed the header; the property comes from the
+                # calendar server.  Ask first, then read: the text is then never
+                # older than the tag.
+                rows = self._propfind(token, url, '<d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>')
+                node = _child(rows[0][1], "getetag") if rows else None
+                etag = (node.text or "").strip() if node is not None else ""
+                response = self._request(token, "GET", url, headers=headers, event=True)
+        except CalDAVError as exc:
+            if exc.status in {404, 410}:
+                raise CalendarEventGone("event no longer exists") from exc
+            raise
+        if not etag.startswith('"'):
+            raise CalDAVError("no strong ETag", "This calendar server does not say which version of an event it has, so Flowboard cannot change the event safely. Change or delete it in your calendar.")
+        return response.content.decode("utf-8", "replace"), etag
+
+    def _put_event(self, token: Dict[str, Any], url: str, text: str, condition: Dict[str, str]) -> None:
+        self._request(token, "PUT", url, headers={"Content-Type": "text/calendar; charset=utf-8", **condition}, content=text, event=True)
+
+    def create_event(self, token: Dict[str, Any], calendar_id: str, ev: Dict[str, Any]) -> Dict[str, str]:
+        event_id = f"flowboard-{ev['key']}.ics"
+        url, uid = self._event(calendar_id, event_id)
+        try:
+            self._put_event(token, url, _new_event(uid, ev), {"If-None-Match": "*"})
+        except CalDAVError as exc:
+            if exc.status != 412:
+                raise
+            # already there: an earlier attempt worked but its reply was lost
+            self.update_event(token, calendar_id, event_id, ev)
+        return {"id": event_id, "url": ""}
+
+    def update_event(self, token: Dict[str, Any], calendar_id: str, event_id: str, ev: Dict[str, Any]) -> None:
+        url, uid = self._event(calendar_id, event_id)
+
+        def change(text: str, match: str) -> None:
+            self._put_event(token, url, _changed_event(text, uid, ev), {"If-Match": match})
+
+        self._with_current(token, url, change)
+
+    def delete_event(self, token: Dict[str, Any], calendar_id: str, event_id: str) -> None:
+        url, uid = self._event(calendar_id, event_id)
+
+        def remove(text: str, match: str) -> None:
+            _own_event(text, uid)
+            self._request(token, "DELETE", url, headers={"If-Match": match}, event=True)
+
+        try:
+            self._with_current(token, url, remove)
+        except CalendarEventGone:
+            pass
+
+    def _with_current(self, token: Dict[str, Any], url: str, action: Callable[[str, str], None]) -> None:
+        """Run `action` on the event as it is now; once more if it changed meanwhile."""
+        for last_try in (False, True):
+            text, match = self._read_event(token, url)
+            try:
+                return action(text, match)
+            except CalDAVError as exc:
+                if exc.status in {404, 410}:
+                    raise CalendarEventGone("event no longer exists") from exc
+                if exc.status != 412 or last_try:
+                    raise
 
 
 # Complete the provider registry when this module was imported first.

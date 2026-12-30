@@ -23,6 +23,7 @@ from ...calendars.caldav import CalDAVError
 from ...config import settings
 from ...db import get_db
 from ...models import Board, User
+from ...models.calendar import CALDAV_READ_ONLY, CALDAV_READ_WRITE
 from ...services import boards as board_service
 from ...services import clock
 from ...services import tasks as task_service
@@ -57,7 +58,7 @@ def connect_explainer(request: Request, provider: str, user: User = Depends(deps
 
 
 @router.post("/calendar/connect/{provider}", dependencies=[Depends(deps.csrf_protect)])
-def connect_start(provider: str, request: Request, action: str = Form("connect"), server_url: str = Form(""), username: str = Form(""), password: str = Form(""), calendar_url: str = Form(""), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def connect_start(provider: str, request: Request, action: str = Form("connect"), server_url: str = Form(""), username: str = Form(""), password: str = Form(""), calendar_url: str = Form(""), allow_writes: Optional[str] = Form(None), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     try:
         prov = get_provider(provider)
     except CalendarProviderError:
@@ -65,15 +66,16 @@ def connect_start(provider: str, request: Request, action: str = Form("connect")
     if not prov.configured:
         return deps.redirect(f"/settings/calendars?err={prov.name}+is+not+configured+on+this+server")
     if provider == "caldav":
+        form = {"server_url": server_url, "username": username, "calendar_url": calendar_url, "allow_writes": bool(allow_writes)}
         try:
             token, account, calendars = prov.connect(server_url, username, password, calendar_url, development=settings.is_dev)
         except CalDAVError as exc:
             if action == "test":
-                return deps.render(request, "calendars/connect.html", {"provider": prov, "caldav_form": {"server_url": server_url, "username": username, "calendar_url": calendar_url}, "caldav_error": exc.public_message}, db=db)
+                return deps.render(request, "calendars/connect.html", {"provider": prov, "caldav_form": form, "caldav_error": exc.public_message}, db=db)
             return deps.redirect(f"/settings/calendars?err={quote_plus(exc.public_message)}")
         if action == "test":
-            return deps.render(request, "calendars/connect.html", {"provider": prov, "caldav_form": {"server_url": server_url, "username": username, "calendar_url": calendar_url}, "caldav_result": calendars}, db=db)
-        conn = cal_links.store_connection(db, user, provider, token, account, prov.scopes)
+            return deps.render(request, "calendars/connect.html", {"provider": prov, "caldav_form": form, "caldav_result": calendars}, db=db)
+        conn = cal_links.store_connection(db, user, provider, token, account, CALDAV_READ_WRITE if allow_writes else CALDAV_READ_ONLY)
         conn.calendars_cache_json = json.dumps(calendars)
         primary = next((cal for cal in calendars if cal.get("primary")), calendars[0] if calendars else None)
         if primary:
@@ -145,6 +147,18 @@ def set_busy(conn_id: str, busy_enabled: Optional[str] = Form(None), user: User 
     conn.busy_cache_json, conn.busy_fetched_at = "{}", None  # drop the cache either way
     db.flush()
     return deps.redirect("/settings/calendars?msg=" + ("Meetings+from+this+calendar+now+reduce+your+daily+capacity" if conn.busy_enabled else "This+calendar+no+longer+affects+your+capacity"))
+
+
+@router.post("/calendar/connections/{conn_id}/writes", dependencies=[Depends(deps.csrf_protect)])
+def set_writes(conn_id: str, allow: str = Form(""), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+    """Whether Flowboard may add events to a CalDAV calendar. Google and
+    Microsoft settle this with their own consent screens."""
+    conn = cal_links.get_connection(db, user, conn_id)
+    if conn is None or conn.provider != "caldav":
+        raise HTTPException(404, "Connection not found")
+    conn.scopes = CALDAV_READ_WRITE if allow else CALDAV_READ_ONLY
+    db.flush()
+    return deps.redirect("/settings/calendars?msg=" + ("Flowboard+can+now+add+your+tasks+to+this+calendar" if allow else "Flowboard+now+only+reads+this+calendar.+Events+already+added+stay+there."))
 
 
 @router.get("/calendar/connections/{conn_id}/availability")

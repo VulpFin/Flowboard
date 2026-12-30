@@ -26,7 +26,7 @@ from ..models import Board, CalendarConnection, CalendarEventLink, Task, User, u
 from ..security.crypto import get_cipher
 from ..services.boards import membership_for
 from ..services.tasks import log_activity, parse_due
-from .providers import CalendarEventGone, CalendarProvider, CalendarProviderError, get_provider, public_error_message
+from .providers import CalendarEventDetached, CalendarEventGone, CalendarProvider, CalendarProviderError, get_provider, public_error_message
 
 log = logging.getLogger("flowboard.calendars")
 
@@ -197,12 +197,23 @@ def _event_exists(link: CalendarEventLink) -> bool:
     return bool(link.external_event_id) and link.sync_status != "orphaned"
 
 
+def _event_key(task_id: str, connection_id: str) -> str:
+    """Names the event, so that adding it again after a lost reply finds it."""
+    return f"{task_id}-{connection_id[:8]}"
+
+
+def _writer(conn: CalendarConnection) -> CalendarProvider:
+    """The provider, if the user lets Flowboard change this calendar."""
+    provider = get_provider(conn.provider)
+    if not provider.supports_writes or not conn.can_write:
+        raise CalendarProviderError("connection is read-only", "Flowboard may only read this calendar. Allow adding events in Settings → Calendars first.")
+    return provider
+
+
 def push_task(db: Session, user: User, board: Board, task: Task, conn: CalendarConnection) -> CalendarEventLink:
     """Create (or update if already linked) the external event for a task."""
     assert conn.user_id == user.id and task.board_id == board.id
-    provider = get_provider(conn.provider)
-    if not provider.supports_writes:
-        raise CalendarProviderError(f"{provider.name} is read-only in this Flowboard release")
+    provider = _writer(conn)
     if not conn.target_calendar_id:
         refresh_calendar_list(db, conn)
     payload = event_payload(task, board, timezone=_timezone(user))
@@ -217,14 +228,14 @@ def push_task(db: Session, user: User, board: Board, task: Task, conn: CalendarC
             except CalendarEventGone:
                 pass  # deleted in the calendar; the user is asking for it again
         if not updated:
-            created = provider.create_event(token, conn.target_calendar_id, payload)
+            created = provider.create_event(token, conn.target_calendar_id, {**payload, "key": _event_key(task.id, conn.id)})
             if link is None:
                 link = CalendarEventLink(task_id=task.id, board_id=board.id, user_id=user.id, connection_id=conn.id, provider=conn.provider)
                 db.add(link)
             link.external_calendar_id, link.external_event_id = conn.target_calendar_id, created["id"]
             link.external_url = created.get("url", "")[:500]
         link.sync_status, link.last_error, link.last_synced_at = "synced", "", utcnow()
-        link.fingerprint = _fingerprint(payload)
+        link.fingerprint, link.auto_update = _fingerprint(payload), True
     except CalendarProviderError as exc:
         if link is None:
             raise
@@ -270,7 +281,7 @@ def _mark_stale_links(db: Session, board: Board, *, retry_errors: bool) -> List[
         if link.connection_id not in conns:
             conns[link.connection_id] = db.get(CalendarConnection, link.connection_id)
         conn = conns[link.connection_id]
-        if conn is None or not conn.enabled:
+        if conn is None or not conn.enabled or not conn.can_write:
             continue
         if link.user_id not in users:
             owner = db.get(User, link.user_id)
@@ -344,6 +355,9 @@ def _sync_link(db: Session, link_id: str) -> None:
         values: Dict[str, Any] = {}
         created = False
         try:
+            # the user may have withdrawn permission since this was queued
+            db.refresh(conn)
+            _writer(conn)
             token = fresh_token(db, conn, provider)
             db.commit()  # hold no database lock while waiting for the calendar server
             if payload is None:
@@ -356,12 +370,14 @@ def _sync_link(db: Session, link_id: str) -> None:
                     provider.update_event(token, calendar_id, event_id, payload)
                 else:  # the date came back after its event was removed
                     calendar_id = conn.target_calendar_id
-                    made = provider.create_event(token, calendar_id, payload)
+                    made = provider.create_event(token, calendar_id, {**payload, "key": _event_key(task.id, conn.id)})
                     event_id, created = made["id"], True
                     values.update(external_calendar_id=calendar_id, external_event_id=event_id, external_url=made.get("url", "")[:500])
                 values.update(sync_status="synced", last_error="", last_synced_at=utcnow(), fingerprint=_fingerprint(payload))
         except CalendarEventGone:
             values = {"sync_status": "orphaned", "last_error": EVENT_GONE}
+        except CalendarEventDetached as exc:
+            values = {"sync_status": "error", "last_error": public_error_message(provider, exc), "auto_update": False}
         except CalendarProviderError as exc:
             values = {"sync_status": "error", "last_error": public_error_message(provider, exc)}
         db.commit()
@@ -393,8 +409,8 @@ def delete_events(events: List[RemoteEvent]) -> None:
                 conn = db.get(CalendarConnection, event.connection_id)
                 if conn is None:
                     continue
-                provider = get_provider(conn.provider)
                 try:
+                    provider = _writer(conn)
                     token = fresh_token(db, conn, provider)
                     db.commit()
                     provider.delete_event(token, event.calendar_id, event.event_id)
@@ -409,12 +425,18 @@ def delete_events(events: List[RemoteEvent]) -> None:
 
 def unlink(db: Session, user: User, link: CalendarEventLink, *, delete_remote: bool = False) -> None:
     """Stop updating an event.  Raises, and keeps the link, if the event was
-    meant to be deleted but could not be."""
+    meant to be deleted but could not be.  An event the user made their own is
+    left in place: the link goes, and the exception says why the event did not."""
     assert link.user_id == user.id
     if delete_remote and _event_exists(link):
         conn = db.get(CalendarConnection, link.connection_id)
         if conn is not None:
-            provider = get_provider(conn.provider)
-            provider.delete_event(fresh_token(db, conn, provider), link.external_calendar_id, link.external_event_id)
+            provider = _writer(conn)
+            try:
+                provider.delete_event(fresh_token(db, conn, provider), link.external_calendar_id, link.external_event_id)
+            except CalendarEventDetached:
+                db.delete(link)
+                db.flush()
+                raise
     db.delete(link)
     db.flush()

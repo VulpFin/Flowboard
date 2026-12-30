@@ -46,7 +46,7 @@ primary calendar where available. No password is ever asked for.
    (`MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT_ID=common`
    for personal + work accounts, or your tenant id).
 
-## 4. CalDAV (mailcow / SOGo, Phase 1 read-only)
+## 4. CalDAV (mailcow / SOGo)
 
 CalDAV is a user-owned provider, not a hardcoded TG11/mailcow endpoint. Open
 Settings → Calendars → **Connect CalDAV (mailcow / SOGo)** and enter the HTTPS
@@ -62,15 +62,35 @@ not provide delegated/app-specific credentials, ask the mail administrator for
 the least-privileged supported option rather than pasting a mailbox password
 into chat or another service.
 
-Phase 1 lists readable calendars and reads bounded busy intervals for the
+**Reading.** Flowboard lists calendars and reads bounded busy intervals for the
 selected calendar. HTTPS certificate validation is mandatory, public-service
 connections reject private/link-local/metadata addresses and unsafe ports, and
 redirects are revalidated. The login is only ever sent to the server the user
 entered (or the server in the optional calendar URL); a redirect or link to any
 other server is refused. Availability works for the full planning range, and
-expanding repeating events has a time limit. CalDAV event creation, edits, deletes, recurrence
-write-back, and task-to-calendar sync remain a documented Phase 2 follow-up;
-the `+ Calendar` task action is intentionally unavailable for CalDAV.
+expanding repeating events has a time limit.
+
+**Writing (2.8).** Off until the user allows it, with the checkbox when connecting
+or *Allow adding events* in Settings → Calendars. The choice is stored in
+`CalendarConnection.scopes` (`caldav read-only` / `caldav read-write`), so
+connections made before 2.8 stay read-only.
+
+* Create: `PUT <calendar>/flowboard-<task id>-<connection>.ics` with
+  `If-None-Match: *`. The name is fixed, so a retry after a lost reply updates the
+  first event instead of adding a second.
+* Update and delete: `GET` the event, then `PUT`/`DELETE` with `If-Match`, once more
+  if it changed in between. Without a strong `ETag` (from the reply, else the
+  `getetag` property) nothing is changed. Only the title, notes and time are replaced; reminders
+  and other additions are kept.
+* An event that now repeats or has guests is left alone, because a server may email
+  guests about changes. The link stops updating and says why.
+* Times are sent in UTC. Events are marked free (`TRANSP:TRANSPARENT`) so that the
+  planner does not count a task and its event.
+* `PUT`/`DELETE` follow only 307/308 redirects.
+* A 403 is reported as a calendar that cannot be changed, not as a bad login.
+
+Not supported: showing or editing other events, turning events into tasks, and
+repeating events.
 
 ## Data model (`app/models/calendar.py`)
 
@@ -85,7 +105,8 @@ the `+ Calendar` task action is intentionally unavailable for CalDAV.
 ## Behaviour (deliberately one-way)
 
 1. **Add to calendar**: on a dated task, choose a connection and click
-   *+ Calendar* → event created, link stored.
+   *+ Calendar* → event created, link stored. *Remove from …* deletes the event and
+   the link, and keeps the task.
 2. **Updates**: every route that changes tasks (edits, planned day, auto-schedule,
    rollover, assignment, assistant changes…) calls `links.queue_board_sync` once.
    It marks out-of-date links `pending`; `links.sync_links` updates the calendars

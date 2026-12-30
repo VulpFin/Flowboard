@@ -77,8 +77,8 @@
   {% if connections %}
   <section class="panel small">
     <h4>Calendars</h4>
-    <ul class="plain">{% for c in connections %}<li>{{ c.provider|capitalize }} · {{ c.account_email }} → {{ c.target_calendar_name or 'pick a calendar' }}</li>{% endfor %}</ul>
-    <p class="muted small">Use “+ Calendar” on a dated task for Google or Microsoft; CalDAV connections currently provide read-only availability. <a href="/settings/calendars">Manage</a></p>
+    <ul class="plain">{% for c in connections %}<li>{{ c.provider_label }} · {{ c.account_email }} → {{ c.target_calendar_name or 'pick a calendar' }}</li>{% endfor %}</ul>
+    <p class="muted small">Use “+ Calendar” on a dated task to add it as an event. A CalDAV calendar needs your permission in settings first. <a href="/settings/calendars">Manage</a></p>
   </section>
   {% endif %}
 </aside>

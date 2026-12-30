@@ -4,7 +4,7 @@
 <section class="panel narrow prose">
   <h1>Connect {{ provider.name }}</h1>
   {% if provider.id == 'caldav' %}
-  <p>Connect a CalDAV calendar such as mailcow/SOGo in read-only mode. Flowboard discovers the principal and calendars where the server permits it, then reads only bounded busy intervals for scheduling.</p>
+  <p>Connect a CalDAV calendar such as mailcow/SOGo. Flowboard finds your calendars where the server permits it and keeps only busy times for scheduling, not titles or details. If you allow it below, it can also add the tasks you choose as events.</p>
   <p><b>Use an app-specific or delegated secret when your mail server supports one.</b> Do not enter a mailbox password here unless your mail administrator confirms that is the supported method. Flowboard stores the supplied secret encrypted server-side and never puts it in browser storage, URLs, or logs.</p>
   {% if caldav_error %}<p class="error">{{ caldav_error }}</p>{% endif %}
   {% if caldav_result %}<p class="success">Connection test succeeded. Calendars found:</p><ul>{% for cal in caldav_result %}<li>{{ cal.name }}</li>{% endfor %}</ul>{% endif %}
@@ -14,9 +14,10 @@
     <label>Username <input required type="text" name="username" value="{{ caldav_form.username if caldav_form else '' }}" autocomplete="username"></label>
     <label>Secret / app password <input required type="password" name="password" autocomplete="current-password"></label>
     <label>Calendar URL (optional) <input type="url" name="calendar_url" value="{{ caldav_form.calendar_url if caldav_form else '' }}" placeholder="Leave blank to discover it from the server"></label>
+    <label class="check"><input type="checkbox" name="allow_writes" value="1" {% if caldav_form and caldav_form.allow_writes %}checked{% endif %}> Let Flowboard add tasks to this calendar when I press + Calendar, and update or delete those events. My other events are never changed.</label>
     <p class="muted small">In SOGo, open Calendar → the calendar’s sharing/details menu and copy its CalDAV URL if automatic discovery is unavailable. Flowboard requires HTTPS and rejects private or metadata addresses on the public service.</p>
     <button class="btn" type="submit" name="action" value="test">Test connection</button>
-    <button class="btn primary" type="submit" name="action" value="connect">Connect read-only</button>
+    <button class="btn primary" type="submit" name="action" value="connect">Connect</button>
     <a class="btn" href="/settings/calendars">Cancel</a>
   </form>
   {% elif provider.id == 'google' %}
