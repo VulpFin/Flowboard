@@ -280,3 +280,21 @@ def test_unlink_keeps_the_link_when_the_event_could_not_be_deleted(client, db, c
     cal.fail = None
     _post(client, f"tasks/{task.id}/calendar/{link.id}/unlink", delete_remote="1")
     assert _link(db, link.id) is None and cal.events == {}
+
+
+def test_permission_withdrawn_after_queuing_stops_the_update(client, db, alice, cal, linked):
+    _board, task, link = linked
+    conn = db.get(cal_links.CalendarConnection, link.connection_id)
+    conn.provider = "caldav"
+    conn.token_blob, conn.key_version = cal_links.get_cipher().encrypt_json({}, cal_links._aad(alice.id, "caldav"))
+    cal.token_expired = lambda token: False
+    conn.scopes = "caldav read-only"
+    task.title, link.sync_status = "Changed", "pending"
+    db.commit()
+    cal_links.sync_links([link.id])
+    refused = _link(db, link.id)
+    assert cal.calls == [] and refused.sync_status == "error" and "only read this calendar" in refused.last_error
+    db.get(cal_links.CalendarConnection, link.connection_id).scopes = "caldav read-write"
+    db.commit()
+    _post(client, "schedule/auto")
+    assert cal.events[link.external_event_id]["summary"] == "[General] Changed"

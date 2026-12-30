@@ -79,7 +79,8 @@ connections made before 2.8 stay read-only.
   `If-None-Match: *`. The name is fixed, so a retry after a lost reply updates the
   first event instead of adding a second.
 * Update and delete: `GET` the event, then `PUT`/`DELETE` with `If-Match`, once more
-  if it changed in between. Only the title, notes and time are replaced; reminders
+  if it changed in between. Without a strong `ETag` (from the reply, else the
+  `getetag` property) nothing is changed. Only the title, notes and time are replaced; reminders
   and other additions are kept.
 * An event that now repeats or has guests is left alone, because a server may email
   guests about changes. The link stops updating and says why.

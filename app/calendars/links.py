@@ -348,13 +348,16 @@ def _sync_link(db: Session, link_id: str) -> None:
     if conn is None or task is None:
         return  # deleted in the meantime, and the link with it
     board = db.get(Board, task.board_id)
-    provider = get_provider(conn.provider)  # only writable connections are marked pending
+    provider = get_provider(conn.provider)
     calendar_id, event_id = link.external_calendar_id, link.external_event_id
     for attempt in range(MAX_SYNC_ROUNDS):
         payload = _payload_or_none(task, board, owner)
         values: Dict[str, Any] = {}
         created = False
         try:
+            # the user may have withdrawn permission since this was queued
+            db.refresh(conn)
+            _writer(conn)
             token = fresh_token(db, conn, provider)
             db.commit()  # hold no database lock while waiting for the calendar server
             if payload is None:

@@ -100,6 +100,9 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(302, Location=other + "/dav/")
         if self.path == "/moved/":
             return self._reply(302, Location="/dav/")
+        if self.command == "PROPFIND" and self.path in self.server.store:
+            tag = f'"{self.server.store[self.path][0]}"' if self.server.getetag else ""
+            return self._reply(207, f'<d:multistatus xmlns:d="DAV:"><d:response><d:href>{self.path}</d:href><d:getetag>{tag}</d:getetag></d:response></d:multistatus>'.encode())
         home = other + "/home/" if self.path.startswith("/elsewhere/") else "/home/"
         if self.command == "REPORT":
             inner = f"<d:response><d:href>/home/a/1.ics</d:href><c:calendar-data>{self.server.ics}</c:calendar-data></d:response>"
@@ -150,7 +153,7 @@ def dav():
     urls = [f"http://127.0.0.1:{s.server_port}" for s in servers]
     for server, other in zip(servers, reversed(urls)):
         server.requests, server.other, server.ics = [], other, _calendar(REPEATING)
-        server.store, server.version, server.answer, server.before, server.weak = {}, 0, {}, None, False
+        server.store, server.version, server.answer, server.before, server.weak, server.getetag = {}, 0, {}, None, False, True
         threading.Thread(target=server.serve_forever, daemon=True).start()
     yield servers[0], servers[1], urls[0], urls[1]
     for server in servers:
@@ -405,7 +408,7 @@ def test_creating_again_after_a_lost_reply_does_not_duplicate(writer):
 @pytest.mark.parametrize("weak", [False, True])
 def test_update_keeps_what_the_user_added(writer, weak):
     server, create, update, _delete = writer
-    server.weak = weak
+    server.weak = weak  # the header only; the getetag property stays strong
     create()
     alarm = "BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Reminder\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n"
     _amend(server, "END:VEVENT", "LOCATION:Room 4\r\n" + alarm + "END:VEVENT")
@@ -430,6 +433,17 @@ def test_a_change_at_the_same_moment_is_not_overwritten(writer):
     with pytest.raises(CalDAVError) as error:
         update()
     assert "same moment" in error.value.public_message
+
+
+def test_nothing_is_changed_without_a_strong_etag(writer):
+    server, create, update, delete = writer
+    create()
+    server.weak, server.getetag = True, False
+    before = dict(server.store)
+    for change in (update, delete):
+        with pytest.raises(CalDAVError, match="no strong ETag"):
+            change()
+    assert server.store == before
 
 
 @pytest.mark.parametrize("extra", ["RRULE:FREQ=WEEKLY", "ATTENDEE;CN=\"A: B\":mailto:a@example.com"])

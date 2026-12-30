@@ -724,17 +724,31 @@ class CalDAVProvider(CalendarProvider):
         return calendar_id.rstrip("/") + "/" + event_id, f"task-{match.group(1)}@flowboard.fyi"
 
     def _read_event(self, token: Dict[str, Any], url: str) -> Tuple[str, str]:
-        """(iCalendar text, value for If-Match)"""
+        """(iCalendar text, value for If-Match)
+
+        If-Match needs a strong tag.  Without one a write could undo a change the
+        user made a moment ago, so it is refused rather than sent unprotected.
+        """
+        # uncompressed, because some web servers weaken the ETag of a compressed reply
+        headers = {"Accept": "text/calendar", "Accept-Encoding": "identity"}
         try:
-            # uncompressed, because some web servers alter the ETag of a compressed reply
-            response = self._request(token, "GET", url, headers={"Accept": "text/calendar", "Accept-Encoding": "identity"}, event=True)
+            response = self._request(token, "GET", url, headers=headers, event=True)
+            etag = response.headers.get("etag", "")
+            if not etag.startswith('"'):
+                # A proxy may have changed the header; the property comes from the
+                # calendar server.  Ask first, then read: the text is then never
+                # older than the tag.
+                rows = self._propfind(token, url, '<d:propfind xmlns:d="DAV:"><d:prop><d:getetag/></d:prop></d:propfind>')
+                node = _child(rows[0][1], "getetag") if rows else None
+                etag = (node.text or "").strip() if node is not None else ""
+                response = self._request(token, "GET", url, headers=headers, event=True)
         except CalDAVError as exc:
             if exc.status in {404, 410}:
                 raise CalendarEventGone("event no longer exists") from exc
             raise
-        etag = response.headers.get("etag", "")
-        # If-Match needs a strong tag; "*" still refuses to bring back a deleted event
-        return response.content.decode("utf-8", "replace"), etag if etag.startswith('"') else "*"
+        if not etag.startswith('"'):
+            raise CalDAVError("no strong ETag", "This calendar server does not say which version of an event it has, so Flowboard cannot change the event safely. Change or delete it in your calendar.")
+        return response.content.decode("utf-8", "replace"), etag
 
     def _put_event(self, token: Dict[str, Any], url: str, text: str, condition: Dict[str, str]) -> None:
         self._request(token, "PUT", url, headers={"Content-Type": "text/calendar; charset=utf-8", **condition}, content=text, event=True)
