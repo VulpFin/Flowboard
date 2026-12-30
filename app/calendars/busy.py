@@ -64,7 +64,7 @@ def merge_intervals(intervals: List[Interval]) -> List[Interval]:
 
 # --------------------------------------------------------------------------
 
-def _cached(conn: CalendarConnection, start: datetime, end: datetime) -> Optional[List[Interval]]:
+def _cached(conn: CalendarConnection, start: datetime, end: datetime, zone: str) -> Optional[List[Interval]]:
     if conn.busy_fetched_at is None:
         return None
     age = (utcnow() - conn.busy_fetched_at).total_seconds()
@@ -74,6 +74,8 @@ def _cached(conn: CalendarConnection, start: datetime, end: datetime) -> Optiona
         cache = json.loads(conn.busy_cache_json or "{}")
     except Exception:
         return None
+    if cache.get("calendar") != conn.target_calendar_id or cache.get("zone") != zone:
+        return None  # the user picked another calendar or moved since
     c_from, c_to = parse_dt(cache.get("from")), parse_dt(cache.get("to"))
     if not c_from or not c_to or c_from > start or c_to < end:
         return None
@@ -87,14 +89,16 @@ def _cached(conn: CalendarConnection, start: datetime, end: datetime) -> Optiona
 
 def connection_intervals(db: Session, conn: CalendarConnection, start: datetime, end: datetime) -> List[Interval]:
     """Busy intervals for one connection, cached for 15 minutes."""
-    cached = _cached(conn, start, end)
+    zone = getattr(clock.tz_for(db.get(User, conn.user_id)), "key", "UTC")
+    cached = _cached(conn, start, end, zone)
     if cached is not None:
         return cached
     provider = get_provider(conn.provider)
     token = fresh_token(db, conn, provider)
-    intervals = provider.free_busy(token, conn.target_calendar_id, start, end)
+    intervals = provider.free_busy(token, conn.target_calendar_id, start, end, zone=zone)
     intervals = merge_intervals([(s, e) for s, e in intervals if s and e])
     conn.busy_cache_json = json.dumps({
+        "calendar": conn.target_calendar_id, "zone": zone,
         "from": start.isoformat(), "to": end.isoformat(),
         "intervals": [[s.isoformat(), e.isoformat()] for s, e in intervals],
     })

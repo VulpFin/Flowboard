@@ -111,9 +111,10 @@ class CalendarProvider:
     def redirect_uri(self) -> str:
         return settings.absolute_url(f"/calendar/connect/{self.id}/callback")
 
-    def free_busy(self, token: Dict[str, Any], calendar_id: str, start: datetime, end: datetime) -> List[tuple]:
+    def free_busy(self, token: Dict[str, Any], calendar_id: str, start: datetime, end: datetime, *, zone: str = "UTC") -> List[tuple]:
         """[(start_utc, end_utc)] the account is busy in.  Used to subtract
-        meetings from the daily capacity; providers that cannot answer return []."""
+        meetings from the daily capacity; providers that cannot answer return [].
+        `zone` is the user's time zone, for events that do not name one."""
         return []
 
     def revoke(self, token: Dict[str, Any]) -> None:
@@ -229,7 +230,7 @@ class GoogleCalendarProvider(CalendarProvider):
         if resp.status_code not in (204, 200, 404, 410):
             _check(resp, "Google delete event")
 
-    def free_busy(self, token, calendar_id, start: datetime, end: datetime) -> List[tuple]:
+    def free_busy(self, token, calendar_id, start: datetime, end: datetime, *, zone: str = "UTC") -> List[tuple]:
         from .busy import parse_dt
 
         body = {"timeMin": _rfc3339(start), "timeMax": _rfc3339(end), "items": [{"id": calendar_id or "primary"}]}
@@ -333,7 +334,7 @@ class MicrosoftCalendarProvider(CalendarProvider):
         if resp.status_code not in (204, 200, 404):
             _check(resp, "Microsoft delete event")
 
-    def free_busy(self, token, calendar_id, start: datetime, end: datetime) -> List[tuple]:
+    def free_busy(self, token, calendar_id, start: datetime, end: datetime, *, zone: str = "UTC") -> List[tuple]:
         """`calendarView` over the horizon (same scope we already hold).  Events
         the user is free for, and all-day events, do not reduce capacity."""
         from .busy import parse_dt

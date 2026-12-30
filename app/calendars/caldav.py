@@ -57,9 +57,10 @@ DETACHING_PROPERTIES = {"RRULE", "RDATE", "EXDATE", "RECURRENCE-ID", "ATTENDEE"}
 class CalDAVError(CalendarProviderError):
     """Provider error with a safe, user-facing explanation."""
 
-    def __init__(self, message: str, public_message: str, *, reauth: bool = False, status: int = 0):
+    def __init__(self, message: str, public_message: str, *, reauth: bool = False, status: int = 0, no_reply: bool = False):
         super().__init__(message, public_message, reauth=reauth)
         self.status = status
+        self.no_reply = no_reply  # the request was sent, so the server may have acted on it
 
 
 def _local_name(tag: str) -> str:
@@ -149,8 +150,8 @@ def _time_limit(deadline: float) -> Iterator[None]:
 class _Zones:
     """Time zones for one calendar: IANA names, else the calendar's own VTIMEZONE."""
 
-    def __init__(self) -> None:
-        self.default = "UTC"  # for times without a zone
+    def __init__(self, default: str = "UTC") -> None:
+        self.default = default  # for whole days and times without a zone
         self.definitions: Dict[str, str] = {}
         self._known: Dict[str, Any] = {}
 
@@ -206,7 +207,7 @@ def _property(line: str) -> Tuple[str, Dict[str, str], str]:
 def _parse_ical_dt(value: str, params: Dict[str, str], zones: _Zones) -> Tuple[datetime, bool]:
     is_date = params.get("VALUE", "").upper() == "DATE" or (len(value) == 8 and value.isdigit())
     if is_date:
-        return datetime.strptime(value[:8], "%Y%m%d").replace(tzinfo=zones.get(params.get("TZID"), strict=False)), True
+        return datetime.strptime(value[:8], "%Y%m%d").replace(tzinfo=zones.get(None, strict=False)), True
     raw = value.strip()
     if raw.endswith("Z"):
         return datetime.strptime(raw[:-1], "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc), False
@@ -222,8 +223,8 @@ def _parse_duration(value: str) -> timedelta:
     return timedelta(weeks=weeks, days=days, hours=hours, minutes=minutes, seconds=seconds)
 
 
-def _parse_events(ics_text: str) -> Tuple[List[Dict[str, Any]], _Zones]:
-    zones = _Zones()
+def _parse_events(ics_text: str, zone: str) -> Tuple[List[Dict[str, Any]], _Zones]:
+    zones = _Zones(zone)
     events: List[Dict[str, Any]] = []
     current: Optional[Dict[str, Any]] = None
     nested = 0  # inside a VALARM, whose DURATION is not the event's
@@ -259,12 +260,18 @@ def _parse_events(ics_text: str) -> Tuple[List[Dict[str, Any]], _Zones]:
     return events, zones
 
 
-def _utc_times(entries: List[Tuple[Dict[str, str], str]], zones: _Zones) -> set:
-    out = set()
+def _skipped(entries: List[Tuple[Dict[str, str], str]], all_day: bool, zones: _Zones) -> set:
+    """Occurrences named by EXDATE or RECURRENCE-ID: UTC times, or dates for whole days.
+
+    SOGo writes a time (midnight UTC) even when the event is all day, and some
+    programs write only a date for an event that has a time.
+    """
+    out: set = set()
     for params, value in entries:
         for raw in value.split(","):
             try:
-                out.add(_parse_ical_dt(raw, params, zones)[0].astimezone(timezone.utc))
+                when, is_date = _parse_ical_dt(raw.strip(), params, zones)
+                out.add(when.date() if all_day or is_date else when.astimezone(timezone.utc))
             except (ValueError, OverflowError):
                 pass
     return out
@@ -275,9 +282,31 @@ def _check_count(count: int) -> None:
         raise CalDAVError("too many events", "This calendar has more events in that period than Flowboard can read.")
 
 
-def _repeats(rule_text: str, dtstart: datetime, duration: timedelta, start: datetime, end: datetime) -> List[datetime]:
+def _utc_until(rule_text: str, dtstart: datetime, all_day: bool) -> str:
+    """The rule with its last date in UTC, the only form dateutil takes here.
+
+    All-day events end on a date (`UNTIL=20270705`), and some programs write a
+    date or a local time for other events too. A date includes that whole day.
+    """
+    def convert(match: "re.Match[str]") -> str:
+        day, clock_time, utc = match.groups()
+        if clock_time and utc and not all_day:
+            return match.group(0)
+        if all_day or not clock_time:
+            clock_time = "T235959"
+        last = datetime.strptime(day + clock_time.upper(), "%Y%m%dT%H%M%S").replace(tzinfo=dtstart.tzinfo)
+        try:
+            last = last.astimezone(timezone.utc)
+        except OverflowError:  # 99991231, meaning "for ever"
+            pass
+        return f"UNTIL={last:%Y%m%dT%H%M%SZ}"
+
+    return re.sub(r"UNTIL=(\d{8})(T\d{6})?(Z?)", convert, rule_text, flags=re.IGNORECASE)
+
+
+def _repeats(rule_text: str, dtstart: datetime, duration: timedelta, start: datetime, end: datetime, all_day: bool) -> List[datetime]:
     out: List[datetime] = []
-    for occurrence in rrulestr(rule_text, dtstart=dtstart, cache=False):
+    for occurrence in rrulestr(_utc_until(rule_text, dtstart, all_day), dtstart=dtstart, cache=False):
         if occurrence >= end:
             break
         if occurrence + duration > start:
@@ -306,24 +335,25 @@ def _extra_dates(entries: List[Tuple[Dict[str, str], str]], duration: timedelta,
     return out
 
 
-def _event_intervals(ics_text: str, start: datetime, end: datetime, deadline: Optional[float] = None) -> List[Tuple[datetime, datetime]]:
+def _event_intervals(ics_text: str, start: datetime, end: datetime, deadline: Optional[float] = None, zone: str = "UTC") -> List[Tuple[datetime, datetime]]:
+    """`zone`: where the user is, for whole days and times without a zone."""
     if deadline is None:
         deadline = time.monotonic() + PARSE_BUDGET_SEC
     # Time zone definitions hold repeat rules too, so the limit covers everything.
     with _time_limit(deadline):
-        return _expand_events(ics_text, start, end, deadline)
+        return _expand_events(ics_text, start, end, deadline, zone)
 
 
-def _expand_events(ics_text: str, start: datetime, end: datetime, deadline: float) -> List[Tuple[datetime, datetime]]:
-    events, zones = _parse_events(ics_text)
+def _expand_events(ics_text: str, start: datetime, end: datetime, deadline: float, zone: str) -> List[Tuple[datetime, datetime]]:
+    events, zones = _parse_events(ics_text, zone)
 
     # A moved or cancelled occurrence is its own VEVENT that names the original
     # time in RECURRENCE-ID.  It replaces that date in the repeating event.
-    replaced: Dict[str, set] = {}
+    replaced: Dict[str, list] = {}
     for event in events:
         if "RECURRENCE-ID" in event:
             uid = event.get("UID", [({}, "")])[0][1]
-            replaced.setdefault(uid, set()).update(_utc_times(event["RECURRENCE-ID"], zones))
+            replaced.setdefault(uid, []).extend(event["RECURRENCE-ID"])
 
     output: List[Tuple[datetime, datetime]] = []
     for event in events:
@@ -348,19 +378,19 @@ def _expand_events(ics_text: str, start: datetime, end: datetime, deadline: floa
             continue
         duration = max(timedelta(minutes=1), dtend - dtstart)
         occurrences = [(dtstart, duration)]
-        excluded = _utc_times(event.get("EXDATE", []), zones)
+        excluded = _skipped(event.get("EXDATE", []), all_day, zones)
         if "RECURRENCE-ID" not in event:
-            excluded |= replaced.get(event.get("UID", [({}, "")])[0][1], set())
+            excluded |= _skipped(replaced.get(event.get("UID", [({}, "")])[0][1], []), all_day, zones)
             if "RRULE" in event:
                 try:
-                    occurrences = [(o, duration) for o in _repeats(event["RRULE"][0][1], dtstart, duration, start, end)]
+                    occurrences = [(o, duration) for o in _repeats(event["RRULE"][0][1], dtstart, duration, start, end, all_day)]
                 except (ValueError, OverflowError, TypeError):
                     pass  # unreadable rule: keep the first occurrence
             occurrences += _extra_dates(event.get("RDATE", []), duration, zones)
         for occurrence, length in occurrences:
             s = occurrence.astimezone(timezone.utc)
             e = (occurrence + length).astimezone(timezone.utc)
-            if s not in excluded and e > start and s < end:
+            if s not in excluded and occurrence.date() not in excluded and e > start and s < end:
                 output.append((max(s, start), min(e, end)))
                 _check_count(len(output))
     return output
@@ -498,6 +528,8 @@ class CalDAVProvider(CalendarProvider):
                         msg = "The calendar URL was not found. Check the server or SOGo calendar URL."
                     elif response.status_code == 405:
                         msg = "This server does not support the required CalDAV operation at that URL."
+                    elif response.status_code >= 500:
+                        msg = "The calendar server has a problem right now. Try again later."
                     else:
                         msg = "The calendar server returned an error. Check the URL and account permissions."
                     raise CalDAVError(f"HTTP {response.status_code}", msg, status=response.status_code)
@@ -532,7 +564,7 @@ class CalDAVProvider(CalendarProvider):
                 if index + 1 == len(addresses):
                     raise CalDAVError("network failure", "The calendar server timed out or could not be reached.") from exc
             except httpx.HTTPError as exc:
-                raise CalDAVError("network failure", "The calendar server timed out or could not be reached.") from exc
+                raise CalDAVError("network failure", "The calendar server timed out or could not be reached.", no_reply=True) from exc
         raise CalDAVError("no DNS addresses", "The calendar server name did not resolve.")
 
     def _propfind(self, token: Dict[str, Any], url: str, body: str, depth: str = "0") -> List[Tuple[str, Any]]:
@@ -678,7 +710,7 @@ class CalDAVProvider(CalendarProvider):
     def list_calendars(self, token: Dict[str, Any]) -> List[Dict[str, Any]]:
         return self._list(token)
 
-    def free_busy(self, token: Dict[str, Any], calendar_id: str, start: datetime, end: datetime) -> List[Tuple[datetime, datetime]]:
+    def free_busy(self, token: Dict[str, Any], calendar_id: str, start: datetime, end: datetime, *, zone: str = "UTC") -> List[Tuple[datetime, datetime]]:
         if end <= start or end - start > timedelta(days=MAX_RANGE_DAYS):
             raise CalDAVError("range too large", f"Availability requests are limited to {MAX_RANGE_DAYS} days.")
         url = validate_url(calendar_id or token.get("calendar_home_set", token["endpoint"]), development=bool(token.get("development")))
@@ -692,7 +724,7 @@ class CalDAVProvider(CalendarProvider):
         deadline = time.monotonic() + PARSE_BUDGET_SEC
         intervals: List[Tuple[datetime, datetime]] = []
         for calendar in calendars:
-            intervals.extend(_event_intervals(calendar, start, end, deadline))
+            intervals.extend(_event_intervals(calendar, start, end, deadline, zone))
         return intervals
 
     def _calendar_data(self, token: Dict[str, Any], url: str, start: datetime, end: datetime) -> List[str]:
@@ -756,14 +788,31 @@ class CalDAVProvider(CalendarProvider):
     def create_event(self, token: Dict[str, Any], calendar_id: str, ev: Dict[str, Any]) -> Dict[str, str]:
         event_id = f"flowboard-{ev['key']}.ics"
         url, uid = self._event(calendar_id, event_id)
+        # It may be there already, if an earlier attempt worked but its reply was
+        # lost. Look first: SOGo ignores If-None-Match and would replace the event,
+        # with whatever the user has added to it since.
         try:
-            self._put_event(token, url, _new_event(uid, ev), {"If-None-Match": "*"})
-        except CalDAVError as exc:
-            if exc.status != 412:
-                raise
-            # already there: an earlier attempt worked but its reply was lost
             self.update_event(token, calendar_id, event_id, ev)
+        except CalendarEventGone:
+            try:
+                self._put_event(token, url, _new_event(uid, ev), {"If-None-Match": "*"})
+            except CalDAVError as exc:
+                if exc.status == 412:
+                    self.update_event(token, calendar_id, event_id, ev)
+                elif not ((exc.no_reply or exc.status >= 500) and self._arrived(token, url, uid)):
+                    raise
         return {"id": event_id, "url": ""}
+
+    def _arrived(self, token: Dict[str, Any], url: str, uid: str) -> bool:
+        """Whether a new event was saved although the reply never came.
+
+        Reporting a failure would leave an event that no task is linked to.
+        """
+        try:
+            _own_event(self._read_event(token, url)[0], uid)
+        except CalendarProviderError:
+            return False
+        return True
 
     def update_event(self, token: Dict[str, Any], calendar_id: str, event_id: str, ev: Dict[str, Any]) -> None:
         url, uid = self._event(calendar_id, event_id)
