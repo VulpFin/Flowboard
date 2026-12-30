@@ -27,11 +27,31 @@ vhosts `flowboard.fyi.conf` (proxy) and `flowboard.conf` (legacy redirect).
 Deploy a new version:
 
 ```bash
-# from your machine (WSL)
-rsync -az --delete --exclude .venv --exclude data --exclude .env --exclude __pycache__ \
-      ./ root@198.74.54.235:/var/www/Flowboard/
+# 1. on the server: back up the database (see "Database backups" below)
+cd /var/www/Flowboard && sudo -u flowboard .venv/bin/python -m app.cli backup
+
+# 2. on your machine (WSL): copy a clean clone, not your working folder
+git clone --depth 1 --branch master https://github.com/VulpFin/Flowboard.git /tmp/flowboard-release
+cd /tmp/flowboard-release
+copy() { rsync -az --itemize-changes --chown=root:root --chmod=D755,F644 \
+      --exclude .git --exclude .venv --exclude data --exclude .env --exclude __pycache__ \
+      "$@" ./ root@198.74.54.235:/var/www/Flowboard/; }
+copy --dry-run      # lists what would change; check it before going on
+copy
+
+# 3. install, migrate, restart, health check
 ssh root@198.74.54.235 'bash /var/www/Flowboard/deploy/deploy.sh'
 ```
+
+**Do not add `--delete`.** The server's folder holds files that are not in the
+repository. One of them is `acme/`, the folder that Let's Encrypt certificate
+renewal uses (see `deploy/apache/flowboard.fyi.conf`). If a release removes files,
+list them with `git diff --name-only --diff-filter=D <old> <new>` in a full clone
+and delete those by hand.
+
+`--chown` and `--chmod` keep the code owned by root and readable by the service
+whatever the owner and modes are on your machine. Without `--chown`, `rsync -a`
+carries over your user number, which can belong to someone else on the server.
 
 `deploy/deploy.sh` creates the service user, installs requirements into the
 venv, runs `alembic upgrade head`, restarts the service and hits `/healthz`.
