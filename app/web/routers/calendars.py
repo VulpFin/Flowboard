@@ -189,8 +189,10 @@ def push_task(request: Request, task_id: str, connection_id: str = Form(...), bo
         raise HTTPException(404, "Task or connection not found")
     err = None
     try:
-        cal_links.push_task(db, user, board, t, conn, timezone=user.profile.timezone if user.profile else "UTC")
-    except (CalendarProviderError, ValueError) as exc:
+        cal_links.push_task(db, user, board, t, conn)
+    except CalendarProviderError as exc:
+        err = public_error_message(get_provider(conn.provider), exc)
+    except ValueError as exc:
         err = str(exc)
     from .tasks import _board_partial
 
@@ -204,10 +206,14 @@ def unlink_task(request: Request, task_id: str, link_id: str, delete_remote: Opt
     link = db.get(CalendarEventLink, link_id)
     if link is None or link.user_id != user.id or link.board_id != board.id or link.task_id != task_service.get_task(db, board, task_id).id:
         raise HTTPException(404, "Link not found")
-    cal_links.unlink(db, user, link, delete_remote=bool(delete_remote))
+    err = None
+    try:
+        cal_links.unlink(db, user, link, delete_remote=bool(delete_remote))
+    except CalendarProviderError as exc:
+        err = public_error_message(get_provider(link.provider), exc)
     from .tasks import _board_partial
 
-    return _board_partial(request, db, board)
+    return _board_partial(request, db, board, {"ai_error": err})
 
 
 # --- subscription feeds ------------------------------------------------------

@@ -167,7 +167,3 @@ def plan_ics(planned: List[Task], board: Board, *, start: Optional[datetime] = N
         ])
         cur = end
     return calendar_document(comps, name=f"Flowboard plan · {board.name}")
-
-
-def content_fingerprint(task: Task) -> str:
-    return hashlib.sha256(f"{task.title}|{task.description}|{task.due}|{task.estimate_min}|{task.done}|{task.primary_context}".encode()).hexdigest()[:32]
