@@ -152,7 +152,7 @@ def _connect_fake_calendar(db, user, monkeypatch, intervals, *, fail=False, coun
     from app.calendars import links as cal_links
 
     class FakeProvider:
-        def free_busy(self, token, calendar_id, start, end):
+        def free_busy(self, token, calendar_id, start, end, *, zone="UTC"):
             if counter is not None:
                 counter.append(1)
             if fail:

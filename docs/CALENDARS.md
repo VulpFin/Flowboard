@@ -68,16 +68,21 @@ connections reject private/link-local/metadata addresses and unsafe ports, and
 redirects are revalidated. The login is only ever sent to the server the user
 entered (or the server in the optional calendar URL); a redirect or link to any
 other server is refused. Availability works for the full planning range, and
-expanding repeating events has a time limit.
+expanding repeating events has a time limit. All-day events and times without a
+zone are read in the user's own time zone. Not understood: a change made to "this and
+all future" dates inside one repeating event (`RANGE=THISANDFUTURE`), and zone names
+that are neither IANA names nor defined in the event; the second makes the whole
+calendar's availability fail rather than guess.
 
 **Writing (2.8).** Off until the user allows it, with the checkbox when connecting
 or *Allow adding events* in Settings → Calendars. The choice is stored in
 `CalendarConnection.scopes` (`caldav read-only` / `caldav read-write`), so
 connections made before 2.8 stay read-only.
 
-* Create: `PUT <calendar>/flowboard-<task id>-<connection>.ics` with
+* Create: `GET` first, then `PUT <calendar>/flowboard-<task id>-<connection>.ics` with
   `If-None-Match: *`. The name is fixed, so a retry after a lost reply updates the
-  first event instead of adding a second.
+  first event instead of adding a second. If no reply comes, the event is looked up
+  once before the user is told that it failed.
 * Update and delete: `GET` the event, then `PUT`/`DELETE` with `If-Match`, once more
   if it changed in between. Without a strong `ETag` (from the reply, else the
   `getetag` property) nothing is changed. Only the title, notes and time are replaced; reminders
@@ -87,6 +92,9 @@ connections made before 2.8 stay read-only.
 * Times are sent in UTC. Events are marked free (`TRANSP:TRANSPARENT`) so that the
   planner does not count a task and its event.
 * `PUT`/`DELETE` follow only 307/308 redirects.
+* SOGo (tested with 5.12.4) checks `If-Match` on `PUT`, but ignores `If-None-Match`, and
+  `If-Match` on `DELETE`. The `GET` before each request covers this, except for a change
+  made in the moment between the two.
 * A 403 is reported as a calendar that cannot be changed, not as a bad login.
 
 Not supported: showing or editing other events, turning events into tasks, and

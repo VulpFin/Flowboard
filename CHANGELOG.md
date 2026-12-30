@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+* **More accurate CalDAV busy time.** A repeating all-day event with an end date, which is how SOGo saves one, now counts on every day instead of only the first. All-day events, and events with no time zone, now block the hours of your own day; before, they were read as UTC and could spill into the day before or after. Choosing another calendar takes effect at once instead of after up to 15 minutes.
+* **Your changes survive a lost connection.** If the connection drops while a task is being added to a CalDAV calendar, Flowboard checks whether the event arrived before it reports a problem. Adding it again no longer replaces what you have added to the event in SOGo.
+
 ## 2.8.0 — 2026-12-30
 
 * **Add tasks to CalDAV calendars.** *+ Calendar* now works with CalDAV calendars such as mailcow/SOGo, and the event follows the task when it changes. Existing CalDAV connections stay read-only until you press *Allow adding events* in Settings → Calendars. Flowboard changes only events it made, keeps reminders you add to them, and leaves an event alone once it repeats or has guests.

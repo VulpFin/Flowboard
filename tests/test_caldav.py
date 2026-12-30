@@ -5,6 +5,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -124,7 +125,7 @@ class _Handler(BaseHTTPRequestHandler):
         if self.server.answer.get(self.command):
             return self._reply(*self.server.answer[self.command][:1], **self.server.answer[self.command][1])
         etag = f'"{store[self.path][0]}"' if self.path in store else None
-        if self.headers.get("If-None-Match") == "*" and etag:
+        if self.headers.get("If-None-Match") == "*" and etag and not self.server.like_sogo:
             return self._reply(412)
         wanted = self.headers.get("If-Match")
         if wanted and (etag is None or wanted not in ("*", etag)):
@@ -132,6 +133,9 @@ class _Handler(BaseHTTPRequestHandler):
         if self.command == "PUT":
             self.server.version += 1
             store[self.path] = (self.server.version, body)
+            if self.server.lose_reply:
+                self.server.lose_reply = False
+                return  # the connection closes without an answer
             return self._reply(204 if etag else 201)
         if etag is None:
             return self._reply(404)
@@ -154,6 +158,7 @@ def dav():
     for server, other in zip(servers, reversed(urls)):
         server.requests, server.other, server.ics = [], other, _calendar(REPEATING)
         server.store, server.version, server.answer, server.before, server.weak, server.getetag = {}, 0, {}, None, False, True
+        server.like_sogo, server.lose_reply = False, False  # SOGo ignores If-None-Match
         threading.Thread(target=server.serve_forever, daemon=True).start()
     yield servers[0], servers[1], urls[0], urls[1]
     for server in servers:
@@ -337,6 +342,70 @@ def test_connects_to_the_address_that_was_checked(dav, monkeypatch):
     assert {r[4] for r in first.requests} == {f"localhost:{port}"}
 
 
+MARCH = (datetime(2027, 3, 1, tzinfo=timezone.utc), datetime(2027, 4, 1, tzinfo=timezone.utc))
+TIMED = "BEGIN:VEVENT\nUID:1\nDTSTART;TZID=America/New_York:20270308T200000\nDTEND;TZID=America/New_York:20270308T210000\n"
+ALL_DAY = "BEGIN:VEVENT\nUID:1\nDTSTART;VALUE=DATE:20270308\nDTEND;VALUE=DATE:20270309\n"
+
+
+@pytest.mark.parametrize("event, until", [
+    (ALL_DAY, "20270312"), (ALL_DAY, "20270312T000000Z"),  # SOGo writes the first
+    (TIMED, "20270312"), (TIMED, "20270312T200000"), (TIMED, "20270313T010000Z"),
+])
+def test_repeating_event_with_a_last_date(event, until):
+    busy = _event_intervals(_calendar(event + f"RRULE:FREQ=DAILY;UNTIL={until}\nEND:VEVENT"), *MARCH)
+    assert len(busy) == 5  # 8 to 12 March; the last one is included
+
+
+def test_repeating_event_that_ends_in_the_year_9999():
+    event = ALL_DAY + "RRULE:FREQ=WEEKLY;UNTIL=99991231\nEND:VEVENT"
+    assert len(_event_intervals(_calendar(event), *MARCH, zone="America/New_York")) == 4
+
+
+def test_dates_changed_in_sogo_replace_the_originals():
+    # as SOGo saves an all-day series after removing the 10th and moving the 12th to the 13th
+    series = ALL_DAY + "RRULE:FREQ=DAILY;UNTIL=20270314\nEXDATE;VALUE=DATE:20270310\nEND:VEVENT"
+    moved = "BEGIN:VEVENT\nUID:1\nRECURRENCE-ID:20270312T000000Z\nDTSTART;VALUE=DATE:20270320\nDTEND;VALUE=DATE:20270321\nEND:VEVENT"
+    for zone in ("UTC", "America/New_York", "Pacific/Auckland"):
+        busy = _event_intervals(_calendar(series, moved), *MARCH, zone=zone)
+        assert sorted(s.astimezone(ZoneInfo(zone)).day for s, _ in busy) == [8, 9, 11, 13, 14, 20]
+
+
+def test_exception_given_as_a_date_removes_that_day_of_a_timed_event():
+    busy = _event_intervals(_calendar(TIMED + "RRULE:FREQ=DAILY;COUNT=3\nEXDATE;VALUE=DATE:20270309\nEND:VEVENT"), *MARCH)
+    assert [s.day for s, _ in busy] == [9, 11]  # 20:00 in New York on the 8th and 10th
+
+
+@pytest.mark.parametrize("zone, start_hour", [("America/Los_Angeles", 8), ("Pacific/Auckland", 11)])
+def test_whole_days_and_times_without_a_zone_are_the_users(zone, start_hour):
+    (start, end), = _event_intervals(_calendar(ALL_DAY + "END:VEVENT"), *MARCH, zone=zone)
+    assert start.hour == start_hour and end - start == timedelta(days=1)
+    assert start.astimezone(ZoneInfo(zone)) == datetime(2027, 3, 8, tzinfo=ZoneInfo(zone))
+    floating = "BEGIN:VEVENT\nDTSTART:20270308T090000\nDTEND:20270308T100000\nEND:VEVENT"
+    (start, _end), = _event_intervals(_calendar(floating), *MARCH, zone=zone)
+    assert start.astimezone(ZoneInfo(zone)).hour == 9
+
+
+def test_availability_follows_the_chosen_calendar_and_time_zone(db, alice, monkeypatch):
+    from app.calendars import busy, links as cal_links
+
+    conn = cal_links.store_connection(db, alice, "caldav", {"endpoint": "https://dav.example/"}, {"email": "alice", "id": "1"}, "caldav read-only")
+    conn.target_calendar_id = "https://dav.example/a/"
+    asked = []
+
+    def free_busy(self, token, calendar_id, start, end, *, zone="UTC"):
+        asked.append((calendar_id[-2:], zone))
+        return []
+
+    monkeypatch.setattr(provider_module.CalDAVProvider, "free_busy", free_busy)
+    look = lambda: busy.connection_intervals(db, conn, *WEEK)
+    look(), look()
+    conn.target_calendar_id = "https://dav.example/b/"
+    look(), look()
+    alice.profile.timezone = "America/New_York"
+    look(), look()
+    assert asked == [("a/", "UTC"), ("b/", "UTC"), ("b/", "America/New_York")]
+
+
 # --- writing events ---------------------------------------------------------
 
 PATH = "/home/a/flowboard-0a1b2c3d-1111.ics"
@@ -405,6 +474,36 @@ def test_creating_again_after_a_lost_reply_does_not_duplicate(writer):
     assert list(server.store) == [PATH] and "SUMMARY:Second try" in _lines(server)
 
 
+@pytest.mark.parametrize("like_sogo", [False, True])
+def test_creating_again_keeps_what_the_user_added(writer, like_sogo):
+    server, create, _update, _delete = writer
+    server.like_sogo = like_sogo
+    create()
+    _amend(server, "END:VEVENT", "LOCATION:Room 4\r\nEND:VEVENT")
+    create(summary="Second try")
+    assert "LOCATION:Room 4" in _lines(server) and "SUMMARY:Second try" in _lines(server)
+    _amend(server, "END:VEVENT", "RRULE:FREQ=DAILY\r\nEND:VEVENT")
+    before = dict(server.store)
+    with pytest.raises(provider_module.CalendarEventDetached):
+        create()
+    assert server.store == before
+
+
+def test_lost_reply_is_not_reported_as_a_failure(writer):
+    server, create, _update, _delete = writer
+    server.lose_reply = True
+    assert create()["id"] and [r[0] for r in server.requests] == ["GET", "PUT", "GET"]
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_event_that_never_arrived_is_a_failure(writer, status):
+    server, create, _update, _delete = writer
+    server.answer["PUT"] = (status, {})
+    with pytest.raises(CalDAVError) as error:
+        create()
+    assert server.store == {} and "Try again later" in error.value.public_message
+
+
 @pytest.mark.parametrize("weak", [False, True])
 def test_update_keeps_what_the_user_added(writer, weak):
     server, create, update, _delete = writer
@@ -428,7 +527,7 @@ def test_a_change_at_the_same_moment_is_not_overwritten(writer):
     server.before = meanwhile  # fires on the GET, then changes the event just before the PUT
     update(summary="New title")
     assert "LOCATION:Room 4" in _lines(server) and "SUMMARY:New title" in _lines(server)
-    assert [r[0] for r in server.requests] == ["PUT", "GET", "PUT", "GET", "PUT"]
+    assert [r[0] for r in server.requests] == ["GET", "PUT", "GET", "PUT", "GET", "PUT"]
     server.answer["PUT"] = (412, {})
     with pytest.raises(CalDAVError) as error:
         update()
@@ -496,7 +595,10 @@ def test_writes_follow_only_redirects_that_repeat_the_request(writer, status, wr
         server.answer["PUT"] = (status, {"Location": path})
         server.before = lambda s, p: server.answer.clear()
 
-    server.before = redirect_once
+    def after_the_get(store, path):
+        server.before = redirect_once
+
+    server.before = after_the_get
     if written:
         create()
     else:
