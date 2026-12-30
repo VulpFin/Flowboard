@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 2.8.0 — 2026-12-30
 
+* **Add tasks to CalDAV calendars.** *+ Calendar* now works with CalDAV calendars such as mailcow/SOGo, and the event follows the task when it changes. Existing CalDAV connections stay read-only until you press *Allow adding events* in Settings → Calendars. Flowboard changes only events it made, keeps reminders you add to them, and leaves an event alone once it repeats or has guests.
+* **Remove from calendar.** A task that is in your calendar now has a button that deletes the event and keeps the task.
 * **Calendar events follow the schedule.** Setting a day, auto-scheduling, rollover, assigning, AI re-evaluation and approved assistant changes now update events already added to Google or Microsoft calendars. Before, only editing a task did. Updates are sent after the page responds, so a slow calendar no longer holds it up.
 * **No more leftover events.** Clearing a board, or letting the assistant delete a task, now removes the events those tasks had. If an event can't be removed, the board's activity log says so. Giving a task a date again after removing it creates a new event instead of failing, and an event you deleted in your calendar stays deleted until you press + Calendar.
 * **Shared boards and calendars.** Deleting a task that another member had added to their calendar no longer fails, their events keep their own time zone whoever edits the task, and events stop updating for someone who leaves the board.

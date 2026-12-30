@@ -12,16 +12,21 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ..db import Base
 from .common import TimestampMixin, UUIDPrimaryKeyMixin, utcnow
 
+# CalDAV has no scopes of its own; `CalendarConnection.scopes` records what the
+# user allowed. Connections made before 2.8 are read-only until they change it.
+CALDAV_READ_ONLY = "caldav read-only"
+CALDAV_READ_WRITE = "caldav read-write"
+
 
 class CalendarConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
-    """An OAuth connection to an external calendar account (google / microsoft).
+    """A connection to an external calendar account (google / microsoft / caldav).
     Tokens are stored encrypted (same envelope as AI credentials)."""
 
     __tablename__ = "calendar_connections"
     __table_args__ = (Index("ix_calconn_user", "user_id"),)
 
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    provider: Mapped[str] = mapped_column(String(24), nullable=False)  # google|microsoft
+    provider: Mapped[str] = mapped_column(String(24), nullable=False)  # google|microsoft|caldav
     account_email: Mapped[str] = mapped_column(String(254), default="", nullable=False)
     external_account_id: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     token_blob: Mapped[bytes] = mapped_column(nullable=False)  # encrypted JSON {access_token, refresh_token, expires_at, scope}
@@ -38,6 +43,15 @@ class CalendarConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     busy_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     busy_cache_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)  # {"from":..,"to":..,"intervals":[[iso,iso]..]}
     busy_fetched_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+    @property
+    def can_write(self) -> bool:
+        """Whether Flowboard may add, change and delete its own events here."""
+        return self.provider != "caldav" or self.scopes == CALDAV_READ_WRITE
+
+    @property
+    def provider_label(self) -> str:
+        return "CalDAV" if self.provider == "caldav" else self.provider.capitalize()
 
 
 class CalendarEventLink(UUIDPrimaryKeyMixin, TimestampMixin, Base):

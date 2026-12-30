@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2025-2026 TG11
-"""External calendar providers (Google Calendar, Microsoft Graph).
+"""External calendar providers (Google Calendar, Microsoft Graph; CalDAV is in caldav.py).
 
 Each provider implements `CalendarProvider`:
     authorize_url(state, code_verifier) -> str
@@ -14,6 +14,7 @@ Each provider implements `CalendarProvider`:
 
 `event` is a provider-neutral dict built by `links.event_payload`:
     {summary, description, start: datetime|date, end: datetime|date, all_day: bool}
+`create_event` also gets `key`, which stays the same for one task and connection.
 
 Minimal scopes are requested: Google `calendar.events` + `calendar.readonly`
 (to list calendars); Microsoft `Calendars.ReadWrite offline_access User.Read`.
@@ -41,8 +42,12 @@ GOOGLE_CALENDAR_SCOPES = (
 
 
 class CalendarProviderError(Exception):
-    def __init__(self, message: str, *, reauth: bool = False):
+    """`public_message` is a safe explanation for the user; the message itself
+    may hold provider details and is not shown."""
+
+    def __init__(self, message: str, public_message: str = "", *, reauth: bool = False):
         super().__init__(message)
+        self.public_message = public_message
         self.reauth = reauth
 
 
@@ -50,11 +55,15 @@ class CalendarEventGone(CalendarProviderError):
     """The event was deleted in the calendar itself."""
 
 
+class CalendarEventDetached(CalendarProviderError):
+    """The user turned the event into something Flowboard must not change."""
+
+
 def public_error_message(provider: "CalendarProvider", error: CalendarProviderError) -> str:
     """A safe message for UI/state fields; provider response bodies stay out."""
     if error.reauth:
         return f"{provider.name} needs to be reconnected."
-    if getattr(error, "public_message", ""):
+    if error.public_message:
         return error.public_message
     return f"Flowboard could not complete that {provider.name} request. Try again."
 

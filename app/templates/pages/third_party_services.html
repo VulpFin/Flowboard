@@ -16,10 +16,13 @@
   <h2>Microsoft 365 and Microsoft Graph</h2>
   <p>Flowboard can optionally connect Microsoft 365 / Outlook through Microsoft Graph. The current delegated scopes are <code>Calendars.ReadWrite</code>, <code>User.Read</code>, and <code>offline_access</code>. They identify the connected account, list writable calendars, read availability, and create, update, or delete events selected by the user. Flowboard does not claim that an unconfigured provider is available on this deployment.</p>
 
+  <h2>CalDAV</h2>
+  <p>A user can connect their own CalDAV server, such as mailcow/SOGo, with a username and an app password. Flowboard lists the calendars and reads busy times. If the user allows it, Flowboard also creates events from the tasks they choose, and updates or deletes those events. It does not change other events, and does not store their titles, guests, or descriptions. The username and secret are encrypted at rest and sent only to the server the user entered.</p>
+
   <h2>AI providers and bring-your-own-key</h2>
   <p>Flowboard lets a user configure their own supported AI provider credentials. Requests use the selected provider and can contain the Flowboard board/task content needed for that request. The provider's terms and privacy policy apply to data sent to it. Credentials are encrypted at rest and are never rendered to public pages or returned in full to users.</p>
   {% if ai_providers %}<ul>{% for provider in ai_providers %}<li><b>{{ provider.name }}</b> <span class="tag">{{ provider.status }}</span></li>{% endfor %}</ul>{% endif %}
-  <p>Other calendar and productivity providers may be considered in the future, including CalDAV, Apple Calendar, Zoho, Proton, Notion, Nylas, Cronofy, and Cal.com. They are not represented as active integrations unless Flowboard implements and configures them.</p>
+  <p>Other calendar and productivity providers may be considered in the future, including Apple Calendar, Zoho, Proton, Notion, Nylas, Cronofy, and Cal.com. They are not represented as active integrations unless Flowboard implements and configures them.</p>
 
   <h2>More information</h2>
   <p>Read the <a href="/privacy">Privacy Policy</a>, <a href="/terms">Terms of Service</a>, or <a href="/support">contact support</a>.</p>

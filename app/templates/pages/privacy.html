@@ -23,7 +23,7 @@
       by the server, bound to your account and the provider. They are decrypted only to make a
       request you asked for, and never shown back to you in full.</li>
     <li><b>Calendar connections</b>, if you make them: the account label available from the
-      provider, the calendar you chose, and OAuth tokens — stored encrypted the same way — plus a
+      provider, the calendar you chose, and OAuth tokens or your CalDAV username and secret — stored encrypted the same way — plus a
       15-minute cache of busy time intervals so the planner does not re-fetch them constantly.</li>
     <li><b>AI usage records</b> (model, token counts, cost estimate, timestamps) so you can see what
       the assistant cost you. You can turn this off in settings.</li>
@@ -39,8 +39,8 @@
       Google, Groq, OpenRouter, or whichever you configured), using your key. What they do with it
       is governed by their policy, not ours. If that is not acceptable for a piece of work, do not
       run the assistant on it.</li>
-    <li><b>Calendars.</b> When you push a task, its title, notes, and time are sent to Google or
-      Microsoft as an event. Calendar lists and busy-time intervals come back the other way.</li>
+    <li><b>Calendars.</b> When you push a task, its title, notes, and time are sent to Google,
+      Microsoft, or your CalDAV server as an event, and sent again when the task changes. Calendar lists and busy-time intervals come back the other way.</li>
     <li><b>Email.</b> Digests, invitations and password mail go out through our mail provider.</li>
     <li><b>TG11 Accounts.</b> Signing in with TG11 exchanges an identity token; Flowboard never sees
       your TG11 password, and no other TG11 service can read this one's database.</li>

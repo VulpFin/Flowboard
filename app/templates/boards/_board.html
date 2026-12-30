@@ -31,7 +31,7 @@
           <div class="cardbody">
             <div class="meta">
               {% if t.depends_on %}deps {{ t.depends_on|map('truncate', 8, True, '')|join(', ') }} · {% endif %}
-              {% if cal_links.get(t.id) %}{% for l in cal_links[t.id] %}<a href="{{ l.external_url or '#' }}" target="_blank" rel="noopener" class="tag {{ 'bad' if l.sync_status == 'error' else '' }}" title="{{ l.provider }} · {{ l.sync_status }}{% if l.last_error %}: {{ l.last_error }}{% endif %}">📅 {{ l.provider }}</a> {% endfor %}{% endif %}
+              {% if cal_links.get(t.id) %}{% for l in cal_links[t.id] %}<{% if l.external_url %}a href="{{ l.external_url }}" target="_blank" rel="noopener"{% else %}span{% endif %} class="tag {{ 'bad' if l.sync_status == 'error' else '' }}" title="{{ l.provider }} · {{ l.sync_status }}{% if l.last_error %}: {{ l.last_error }}{% endif %}">📅 {{ l.provider }}</{{ 'a' if l.external_url else 'span' }}> {% endfor %}{% endif %}
               <span class="idline muted small" title="Task id (use in dependencies)">id {{ t.id[:8] }}</span>
             </div>
             {% if t.description %}<div class="desc">{{ t.description }}</div>{% endif %}
@@ -62,12 +62,16 @@
                 <button class="mini" title="Assign">Assign</button>
               </form>
               {% endif %}
-      {% if (t.due or t.scheduled_date) and connections and connections|selectattr('provider', 'ne', 'caldav')|list %}
+              {% set writable = connections|selectattr('can_write')|list if connections else [] %}
+              {% if (t.due or t.scheduled_date) and writable %}
               <form hx-post="/boards/{{ board_ref }}/tasks/{{ t.id }}/calendar" hx-target="#board" hx-swap="outerHTML" style="display:inline">
-                <select name="connection_id" title="Add to calendar" class="mini">{% for c in connections if c.provider != 'caldav' %}<option value="{{ c.id }}">{{ c.provider|capitalize }}{% if c.target_calendar_name %} · {{ c.target_calendar_name }}{% endif %}</option>{% endfor %}</select>
+                <select name="connection_id" title="Add to calendar" class="mini">{% for c in writable %}<option value="{{ c.id }}">{{ c.provider_label }}{% if c.target_calendar_name %} · {{ c.target_calendar_name }}{% endif %}</option>{% endfor %}</select>
                 <button title="Create/update the event in the selected calendar">+ Calendar</button>
               </form>
               {% endif %}
+              {% for l in cal_links.get(t.id, []) if user and l.user_id == user.id and l.sync_status != 'orphaned' %}
+              <form hx-post="/boards/{{ board_ref }}/tasks/{{ t.id }}/calendar/{{ l.id }}/unlink" hx-target="#board" hx-swap="outerHTML" hx-confirm="Delete the event for “{{ t.title }}” from your {{ 'CalDAV' if l.provider == 'caldav' else l.provider|capitalize }} calendar? The task stays." style="display:inline"><input type="hidden" name="delete_remote" value="1"><button title="Delete the event; the task stays">Remove from {{ 'CalDAV' if l.provider == 'caldav' else l.provider|capitalize }}</button></form>
+              {% endfor %}
               <a class="btn-link" href="/boards/{{ board_ref }}/tasks/{{ t.id }}.ics" title="Download .ics for this task">.ics</a>
               <form hx-post="/boards/{{ board_ref }}/tasks/{{ t.id }}/done" hx-target="#board" hx-swap="outerHTML" style="display:inline"><button class="primary">Done</button></form>
               <form hx-delete="/boards/{{ board_ref }}/tasks/{{ t.id }}" hx-target="#board" hx-swap="outerHTML" hx-confirm="Delete “{{ t.title }}”?" style="display:inline"><button class="danger">Delete</button></form>
