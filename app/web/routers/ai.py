@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,7 @@ from ...ai import assistant, credentials as cred_service, usage as usage_service
 from ...ai.client import available_models, is_model_ref_eligible, is_text_chat_model, resolve_model
 from ...ai.registry import PROVIDERS, get_spec, list_specs
 from ...ai.types import ProviderError
+from ...calendars import links as cal_links
 from ...db import get_db
 from ...models import Board, User
 from .. import deps
@@ -40,7 +41,7 @@ def ai_ask(request: Request, prompt: str = Form(...), model_ref: str = Form(""),
 
 
 @router.post("/boards/{slug}/ai/changesets/{cs_id}/apply", dependencies=[Depends(deps.csrf_protect)])
-async def ai_apply(request: Request, cs_id: str, board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+async def ai_apply(request: Request, background: BackgroundTasks, cs_id: str, board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     cs = assistant.get_change_set(db, user, board, cs_id)
     if cs is None:
         raise HTTPException(404, "Change set not found")
@@ -48,7 +49,9 @@ async def ai_apply(request: Request, cs_id: str, board: Board = Depends(deps.cur
     selected: Optional[List[int]] = None
     if "op" in form:
         selected = [int(x) for x in form.getlist("op") if str(x).isdigit()]
+    events = cal_links.linked_events(db, board)
     result = assistant.apply_change_set(db, user, board, cs, selected)
+    cal_links.queue_board_sync(db, background, board, before=events)
     resp = deps.render(request, "ai/_changeset.html", {"cs": cs, "ops": json.loads(cs.operations_json), "result": result, "prompt": cs.request_text})
     resp.headers["HX-Trigger"] = "boardChanged"
     return resp

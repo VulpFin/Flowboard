@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+* **Calendar events follow the schedule.** Setting a day, auto-scheduling, rollover, assigning, AI re-evaluation and approved assistant changes now update events already added to Google or Microsoft calendars. Before, only editing a task did. Updates are sent after the page responds, so a slow calendar no longer holds it up.
+* **No more leftover events.** Clearing a board, or letting the assistant delete a task, now removes the events those tasks had. If an event can't be removed, the board's activity log says so. Giving a task a date again after removing it creates a new event instead of failing, and an event you deleted in your calendar stays deleted until you press + Calendar.
+* **Shared boards and calendars.** Deleting a task that another member had added to their calendar no longer fails, their events keep their own time zone whoever edits the task, and events stop updating for someone who leaves the board.
+
 ## 2.7.2 — 2026-12-26
 
 * **More accurate CalDAV busy time.** Extra dates added to a repeating event now count, custom time zones defined inside a calendar are understood, and very frequent events are no longer cut off after 500. A calendar Flowboard can't read correctly is refused instead of giving wrong times.

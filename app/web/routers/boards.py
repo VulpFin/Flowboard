@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
 from sqlalchemy.orm import Session
 
 from ...db import get_db
@@ -45,13 +45,14 @@ def board_create(request: Request, name: str = Form(...), description: str = For
 
 
 @router.get("/boards/{slug}/")
-def board_view(request: Request, board: Board = Depends(deps.current_board), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def board_view(request: Request, background: BackgroundTasks, board: Board = Depends(deps.current_board), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     membership = board_service.membership_for(db, board, user)
     if membership and membership.role_enum.can_edit:
         try:
             schedule_service.rollover(db, user, board)  # lazy: unfinished work from past days moves forward
         except Exception:
             pass
+        cal_links.queue_board_sync(db, background, board, retry_errors=False)
     tasks = task_service.list_tasks(db, board, include_done=False)
     columns = task_service.as_columns(tasks)
     all_tasks = task_service.list_tasks(db, board, include_done=True)
@@ -125,7 +126,7 @@ def board_make_default(board: Board = Depends(deps.current_board), user: User = 
 
 
 @router.get("/boards/{slug}/schedule")
-def board_schedule(request: Request, start: Optional[str] = None, days: int = 7, board: Board = Depends(deps.current_board), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def board_schedule(request: Request, background: BackgroundTasks, start: Optional[str] = None, days: int = 7, board: Board = Depends(deps.current_board), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     from datetime import date, timedelta
 
     try:
@@ -140,6 +141,7 @@ def board_schedule(request: Request, start: Optional[str] = None, days: int = 7,
             schedule_service.rollover(db, user, board)
         except Exception:
             pass
+        cal_links.queue_board_sync(db, background, board, retry_errors=False)
     all_boards = board_service.list_boards_for_user(db, user)
     plan = schedule_service.day_plan(db, user, all_boards, start_d, days)
     unscheduled = [t for t in task_service.list_tasks(db, board, include_done=False) if not t.scheduled_date]
@@ -203,23 +205,25 @@ def member_role(member_id: str, role: str = Form(...), board: Board = Depends(de
 
 
 @router.post("/boards/{slug}/members/{member_id}/remove", dependencies=[Depends(deps.csrf_protect)])
-def member_remove(member_id: str, board: Board = Depends(deps.current_board_admin), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def member_remove(background: BackgroundTasks, member_id: str, board: Board = Depends(deps.current_board_admin), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     ref = board_service.ref_for(board, user)
     try:
         board_service.remove_member(db, board, member_id)
     except ValueError as exc:
         return deps.redirect(f"/boards/{ref}/settings?err={exc}")
     task_service.log_activity(db, board, actor_id=user.id, action="member_removed", summary="Removed a member; their tasks here were unassigned")
+    cal_links.queue_board_sync(db, background, board)
     return deps.redirect(f"/boards/{ref}/settings?msg=Member+removed")
 
 
 @router.post("/boards/{slug}/members/leave", dependencies=[Depends(deps.csrf_protect)])
-def member_leave(board: Board = Depends(deps.current_board), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def member_leave(background: BackgroundTasks, board: Board = Depends(deps.current_board), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     """Leave a board someone else owns."""
     try:
         board_service.remove_member(db, board, user.id)
     except ValueError as exc:
         return deps.redirect(f"/boards/{board_service.ref_for(board, user)}/settings?err={exc}")
+    cal_links.queue_board_sync(db, background, board)
     auth_service.ensure_default_board(db, user)
     return deps.redirect(f"/boards?msg=You+left+{board.name}")
 

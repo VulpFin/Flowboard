@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, Form, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
@@ -32,15 +32,6 @@ def _board_partial(request: Request, db: Session, board: Board, extra: Optional[
     ctx = {"columns": task_service.as_columns(tasks), "stats": task_service.board_stats(task_service.list_tasks(db, board, include_done=True)), "cal_links": cal_links.links_for_board(db, board), "can_edit": True, "connections": cal_links.list_connections(db, user) if user else [], "members": members, "member_names": {m["id"]: m["name"] for m in members}, "recent_done": task_service.recently_completed(db, board)}
     ctx.update(extra or {})
     return deps.render(request, "boards/_board.html", ctx)
-
-
-def _after_change(db: Session, board: Board, task, user: User):
-    """One-way calendar update after edits (errors land on the link, not the UI)."""
-    tz = user.profile.timezone if user.profile else "UTC"
-    try:
-        cal_links.sync_task_links(db, task, board, timezone=tz)
-    except Exception:
-        pass
 
 
 @router.post("/tasks", dependencies=[Depends(deps.csrf_protect)])
@@ -84,7 +75,7 @@ def _int_or_none(v):
 
 
 @router.post("/tasks/{task_id}/done", dependencies=[Depends(deps.csrf_protect)])
-def mark_done(request: Request, task_id: str, actual_min: Optional[str] = Form(None), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def mark_done(request: Request, background: BackgroundTasks, task_id: str, actual_min: Optional[str] = Form(None), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     """`actual_min` is sent by the focus timer (elapsed minutes) and pre-fills the
     reflection; the Done button sends nothing."""
     t = task_service.get_task(db, board, task_id)
@@ -94,14 +85,14 @@ def mark_done(request: Request, task_id: str, actual_min: Optional[str] = Form(N
     if not elapsed or not 1 <= elapsed <= 1440:
         elapsed = None
     task_service.complete_task(db, board, t, actor_id=user.id, timed_min=elapsed)
-    _after_change(db, board, t, user)
+    cal_links.queue_board_sync(db, background, board)
     if deps.is_htmx(request):
         return _board_partial(request, db, board, _reflect_ctx(user, t, actual_min=elapsed))
     return deps.redirect(f"/boards/{board_service.ref_for(board, user)}/")
 
 
 @router.post("/tasks/{task_id}/undone", dependencies=[Depends(deps.csrf_protect)])
-def undo_done(request: Request, task_id: str, board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def undo_done(request: Request, background: BackgroundTasks, task_id: str, board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     """Undo an accidental Done. Reopens the task and gives back the completion
     that mark_done counted, so a mis-click does not skew calibration."""
     t = task_service.get_task(db, board, task_id)
@@ -109,7 +100,7 @@ def undo_done(request: Request, task_id: str, board: Board = Depends(deps.curren
         raise HTTPException(404, "Task not found")
     title = t.title
     task_service.undo_completion(db, board, t, actor_id=user.id)
-    _after_change(db, board, t, user)
+    cal_links.queue_board_sync(db, background, board)
     if deps.is_htmx(request):
         return _board_partial(request, db, board, {"reflect_task": None, "undone": True, "undone_title": title})
     return deps.redirect(f"/boards/{board_service.ref_for(board, user)}/")
@@ -144,7 +135,7 @@ def reflect_full(request: Request, task_id: str, actual_min: Optional[str] = For
 
 
 @router.post("/tasks/{task_id}/assign", dependencies=[Depends(deps.csrf_protect)])
-def assign_task(request: Request, task_id: str, assigned_to_id: str = Form(""), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def assign_task(request: Request, background: BackgroundTasks, task_id: str, assigned_to_id: str = Form(""), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     """Give a task to a board member; auto-scheduling then uses *their* capacity."""
     t = task_service.get_task(db, board, task_id)
     if t is None:
@@ -161,6 +152,7 @@ def assign_task(request: Request, task_id: str, assigned_to_id: str = Form(""), 
         db.flush()
         who = db.get(User, new_owner) if new_owner else None
         task_service.log_activity(db, board, task_id=t.id, actor_id=user.id, action="assigned", summary=f"Assigned “{t.title}” to {who.display_name or who.username}" if who else f"Unassigned “{t.title}”")
+        cal_links.queue_board_sync(db, background, board)
     if deps.is_htmx(request):
         return _board_partial(request, db, board)
     return deps.redirect(f"/boards/{board_service.ref_for(board, user)}/")
@@ -187,41 +179,44 @@ def task_instructions_clear(request: Request, task_id: str, board: Board = Depen
 # --- scheduling -----------------------------------------------------------
 
 @router.post("/schedule/auto", dependencies=[Depends(deps.csrf_protect)])
-def schedule_auto(request: Request, reschedule_all: Optional[str] = Form(None), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def schedule_auto(request: Request, background: BackgroundTasks, reschedule_all: Optional[str] = Form(None), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     n = schedule_service.auto_schedule(db, user, board, reschedule_all=bool(reschedule_all))
     task_service.log_activity(db, board, actor_id=user.id, actor_kind="system", action="scheduled", summary=f"Auto-scheduled {n} task(s) within daily capacity")
+    cal_links.queue_board_sync(db, background, board)
     if deps.is_htmx(request):
         return _board_partial(request, db, board)
     return deps.redirect(f"/boards/{board_service.ref_for(board, user)}/schedule?msg=Scheduled+{n}+task(s)")
 
 
 @router.post("/schedule/rollover", dependencies=[Depends(deps.csrf_protect)])
-def schedule_rollover(request: Request, board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def schedule_rollover(request: Request, background: BackgroundTasks, board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     n = schedule_service.rollover(db, user, board)
+    cal_links.queue_board_sync(db, background, board)
     if deps.is_htmx(request):
         return _board_partial(request, db, board)
     return deps.redirect(f"/boards/{board_service.ref_for(board, user)}/schedule?msg=Rolled+over+{n}+task(s)")
 
 
 @router.post("/tasks/{task_id}/schedule", dependencies=[Depends(deps.csrf_protect)])
-def task_schedule(request: Request, task_id: str, scheduled_date: str = Form(""), scheduled_start: str = Form(""), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def task_schedule(request: Request, background: BackgroundTasks, task_id: str, scheduled_date: str = Form(""), scheduled_start: str = Form(""), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     t = task_service.get_task(db, board, task_id)
     if t is None:
         raise HTTPException(404, "Task not found")
     task_service.update_task(db, board, t, {"scheduled_date": scheduled_date or None, "scheduled_start": scheduled_start or None}, actor_id=user.id)
+    cal_links.queue_board_sync(db, background, board)
     if deps.is_htmx(request):
         return _board_partial(request, db, board)
     return deps.redirect(request.headers.get("referer") or f"/boards/{board_service.ref_for(board, user)}/schedule")
 
 
 @router.delete("/tasks/{task_id}", dependencies=[Depends(deps.csrf_protect)])
-def delete_task(request: Request, task_id: str, board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def delete_task(request: Request, background: BackgroundTasks, task_id: str, board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     t = task_service.get_task(db, board, task_id)
     if t is None:
         raise HTTPException(404, "Task not found")
-    for link in cal_links.links_for_task(db, t):
-        cal_links.unlink(db, user, link, delete_remote=True)
+    events = cal_links.linked_events(db, board)
     task_service.delete_task(db, board, t, actor_id=user.id)
+    cal_links.queue_board_sync(db, background, board, before=events)
     return _board_partial(request, db, board) if deps.is_htmx(request) else deps.redirect(f"/boards/{board_service.ref_for(board, user)}/")
 
 
@@ -234,19 +229,19 @@ def edit_task_form(request: Request, task_id: str, board: Board = Depends(deps.c
 
 
 @router.post("/tasks/{task_id}/edit", dependencies=[Depends(deps.csrf_protect)])
-def edit_task(request: Request, task_id: str, title: str = Form(...), description: str = Form(""), estimate_min: int = Form(30), importance: int = Form(3), due: Optional[str] = Form(None), energy: str = Form("medium"), contexts: str = Form(""), depends_on: str = Form(""), status: str = Form("open"), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def edit_task(request: Request, background: BackgroundTasks, task_id: str, title: str = Form(...), description: str = Form(""), estimate_min: int = Form(30), importance: int = Form(3), due: Optional[str] = Form(None), energy: str = Form("medium"), contexts: str = Form(""), depends_on: str = Form(""), status: str = Form("open"), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     t = task_service.get_task(db, board, task_id)
     if t is None:
         raise HTTPException(404, "Task not found")
     patch = {"title": title, "description": description, "estimate_min": estimate_min, "importance": importance, "due": due, "energy": energy, "status": status,
              "contexts": [c.strip() for c in contexts.split(",") if c.strip()] or t.contexts, "depends_on": depends_on.split()}
     task_service.update_task(db, board, t, patch, actor_id=user.id)
-    _after_change(db, board, t, user)
+    cal_links.queue_board_sync(db, background, board)
     return _board_partial(request, db, board) if deps.is_htmx(request) else deps.redirect(f"/boards/{board_service.ref_for(board, user)}/")
 
 
 @router.post("/tasks/{task_id}/reeval", dependencies=[Depends(deps.csrf_protect)])
-def reeval_task(request: Request, task_id: str, board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def reeval_task(request: Request, background: BackgroundTasks, task_id: str, board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     t = task_service.get_task(db, board, task_id)
     if t is None:
         raise HTTPException(404, "Task not found")
@@ -261,14 +256,16 @@ def reeval_task(request: Request, task_id: str, board: Board = Depends(deps.curr
         if res.get("energy"):
             patch["energy"] = res["energy"]
         task_service.update_task(db, board, t, patch, actor_id=user.id, actor_kind="ai")
+        cal_links.queue_board_sync(db, background, board)
     else:
         ai_error = res.get("error")
     return _board_partial(request, db, board, {"ai_error": ai_error})
 
 
 @router.post("/tasks/reorder", dependencies=[Depends(deps.csrf_protect)])
-def reorder(request: Request, payload: dict = Body(...), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def reorder(request: Request, background: BackgroundTasks, payload: dict = Body(...), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     task_service.reorder(db, board, payload.get("context"), [str(x) for x in (payload.get("order") or [])], actor_id=user.id)
+    cal_links.queue_board_sync(db, background, board)
     return _board_partial(request, db, board)
 
 
@@ -283,8 +280,10 @@ def actual_minutes(request: Request, task_id: str, payload: dict = Body(...), bo
 
 
 @router.post("/tasks/clear", dependencies=[Depends(deps.csrf_protect)])
-def clear_all(request: Request, board: Board = Depends(deps.current_board_admin), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def clear_all(request: Request, background: BackgroundTasks, board: Board = Depends(deps.current_board_admin), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+    events = cal_links.linked_events(db, board)
     task_service.clear_board(db, board, actor_id=user.id)
+    cal_links.queue_board_sync(db, background, board, before=events)
     return _board_partial(request, db, board, {"clear_plan": True})
 
 

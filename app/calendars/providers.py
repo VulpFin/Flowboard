@@ -46,10 +46,16 @@ class CalendarProviderError(Exception):
         self.reauth = reauth
 
 
+class CalendarEventGone(CalendarProviderError):
+    """The event was deleted in the calendar itself."""
+
+
 def public_error_message(provider: "CalendarProvider", error: CalendarProviderError) -> str:
     """A safe message for UI/state fields; provider response bodies stay out."""
     if error.reauth:
         return f"{provider.name} needs to be reconnected."
+    if getattr(error, "public_message", ""):
+        return error.public_message
     return f"Flowboard could not complete that {provider.name} request. Try again."
 
 
@@ -206,7 +212,7 @@ class GoogleCalendarProvider(CalendarProvider):
     def update_event(self, token, calendar_id, event_id, ev) -> None:
         resp = self.http.patch(f"{self.api}/calendars/{calendar_id}/events/{event_id}", headers=self._h(token), json=self._body(ev))
         if resp.status_code in (404, 410):
-            raise CalendarProviderError("event no longer exists", reauth=False)
+            raise CalendarEventGone("event no longer exists")
         _check(resp, "Google update event")
 
     def delete_event(self, token, calendar_id, event_id) -> None:
@@ -310,7 +316,7 @@ class MicrosoftCalendarProvider(CalendarProvider):
     def update_event(self, token, calendar_id, event_id, ev) -> None:
         resp = self.http.patch(f"{self.api}/me/events/{event_id}", headers=self._h(token), json=self._body(ev))
         if resp.status_code == 404:
-            raise CalendarProviderError("event no longer exists")
+            raise CalendarEventGone("event no longer exists")
         _check(resp, "Microsoft update event")
 
     def delete_event(self, token, calendar_id, event_id) -> None:

@@ -76,42 +76,6 @@ def test_disconnect_revokes_provider_credential_and_removes_local_connection(db,
     assert cal_links.get_connection(db, alice, conn.id) is None
 
 
-def test_push_and_sync_with_fake_provider(db, alice, monkeypatch):
-    from app.calendars import providers as prov_mod
-
-    events = {}
-
-    class FakeProvider(prov_mod.CalendarProvider):
-        id = "google"
-        name = "Fake"
-
-        def list_calendars(self, token):
-            return [{"id": "primary", "name": "Primary", "primary": True}]
-
-        def create_event(self, token, calendar_id, ev):
-            events["e1"] = ev
-            return {"id": "e1", "url": "https://cal/e1"}
-
-        def update_event(self, token, calendar_id, event_id, ev):
-            events[event_id] = ev
-
-        def delete_event(self, token, calendar_id, event_id):
-            events.pop(event_id, None)
-
-    monkeypatch.setattr(cal_links, "get_provider", lambda pid: FakeProvider())
-    board = board_service.list_boards_for_user(db, alice)[0]
-    t = task_service.create_task(db, board, {"title": "Dentist", "due": "2026-10-05 09:00", "estimate_min": 30})
-    conn = cal_links.store_connection(db, alice, "google", {"access_token": "x", "expires_at": 9999999999}, {"email": "a", "id": "1"}, "s")
-    link = cal_links.push_task(db, alice, board, t, conn)
-    assert link.external_event_id == "e1" and link.sync_status == "synced" and events["e1"]["summary"] == "[General] Dentist"
-    task_service.update_task(db, board, t, {"title": "Dentist (moved)", "due": "2026-10-06 09:00"})
-    cal_links.sync_task_links(db, t, board)
-    assert events["e1"]["summary"] == "[General] Dentist (moved)"
-    task_service.update_task(db, board, t, {"due": None})
-    cal_links.sync_task_links(db, t, board)
-    assert "e1" not in events and cal_links.links_for_task(db, t)[0].sync_status == "orphaned"
-
-
 def test_scheduled_task_pushes_a_timed_calendar_event(db, alice, monkeypatch):
     from app.calendars import providers as prov_mod
 

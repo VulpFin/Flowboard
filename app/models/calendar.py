@@ -57,7 +57,7 @@ class CalendarEventLink(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     external_calendar_id: Mapped[str] = mapped_column(String(255), nullable=False)
     external_event_id: Mapped[str] = mapped_column(String(255), nullable=False)
     external_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
-    sync_status: Mapped[str] = mapped_column(String(16), default="synced", nullable=False)  # synced|pending|error|orphaned
+    sync_status: Mapped[str] = mapped_column(String(16), default="synced", nullable=False)  # synced|pending|syncing|error|orphaned
     sync_direction: Mapped[str] = mapped_column(String(16), default="push", nullable=False)  # push (flowboard -> external)
     auto_update: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     last_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)

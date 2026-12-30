@@ -78,7 +78,7 @@ the `+ Calendar` task action is intentionally unavailable for CalDAV.
   blob** (AES-GCM, AAD `calendar-token:<user>:<provider>`), scopes, target
   calendar, cached calendar list, status.
 * `CalendarEventLink` — task ↔ (connection, external calendar id, external
-  event id), `sync_status` (synced/pending/error/orphaned), `sync_direction`
+  event id), `sync_status` (synced/pending/syncing/error/orphaned), `sync_direction`
   (`push`), `last_synced_at`, `last_error`, content `fingerprint`.
 * `CalendarFeedToken` — board, user, token hash, prefix, revoked_at.
 
@@ -86,13 +86,22 @@ the `+ Calendar` task action is intentionally unavailable for CalDAV.
 
 1. **Add to calendar**: on a dated task, choose a connection and click
    *+ Calendar* → event created, link stored.
-2. **Updates**: when a task changes (title, due, estimate, done…) every linked
-   event is updated (`links.sync_task_links`), guarded by a fingerprint so
-   unchanged tasks make no API calls. Errors are recorded on the link and shown
-   as a red 📅 tag; they never block the UI.
-3. Removing the due date deletes the external event and marks the link
-   `orphaned`. Deleting the task deletes linked events. Disconnecting an
-   account **keeps** events already in the calendar.
+2. **Updates**: every route that changes tasks (edits, planned day, auto-schedule,
+   rollover, assignment, assistant changes…) calls `links.queue_board_sync` once.
+   It marks out-of-date links `pending`; `links.sync_links` updates the calendars
+   after the response is sent. A link is out of date when the hash of the event it
+   would send differs from its `fingerprint`, so unchanged events make no API calls.
+   Errors are recorded on the link, shown as a red 📅 tag on the next refresh, and
+   retried at the next change to the board; they never block the UI. A link left
+   unfinished by a restart is picked up when an editor next opens the board.
+3. Removing the due date and planned day deletes the external event and marks the
+   link `orphaned`; giving the task a date again creates a new event. An event the
+   user deleted in the calendar is not recreated until they press *+ Calendar*.
+   Deleting tasks (one, all, or through the assistant) deletes their events; if that
+   fails, the board's activity log says so. Disconnecting an account **keeps** events
+   already in the calendar.
+   On shared boards an event belongs to whoever added it: it uses their connection
+   and time zone whoever edits the task, and stops updating if they leave the board.
 4. Events themselves never flow back into Flowboard as tasks (no two-way sync),
    but since 2.2 their **busy time does** feed scheduling — read-only, below.
 
