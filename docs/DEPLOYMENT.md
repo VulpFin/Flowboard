@@ -106,6 +106,16 @@ only Cloudflare's ranges); Apache's `X-Forwarded-*` headers are then trusted by
 uvicorn (`--forwarded-allow-ips=127.0.0.1`) and the app
 (`FLOWBOARD_TRUSTED_PROXIES`).
 
+On a new server, set that up before starting the app. Without it, visitors who
+share a Cloudflare address also share one sign-in limit:
+
+```bash
+grep -rn RemoteIPHeader /etc/apache2/*-enabled /etc/apache2/apache2.conf   # already set? then skip the rest
+install -m 644 deploy/apache/cloudflare-remoteip.conf /etc/apache2/conf-available/
+a2enmod remoteip && a2enconf cloudflare-remoteip
+apachectl configtest && systemctl reload apache2
+```
+
 ## Health & logs
 
 * `curl https://flowboard.fyi/healthz`
