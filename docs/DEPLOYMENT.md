@@ -101,8 +101,10 @@ back it up with `pg_dump`, not this command).
 The zone proxies to the origin. TLS at the origin uses a Cloudflare Origin CA
 cert in `/etc/apache2/ssl/flowboard.fyi.{pem,key}` (valid until 2041); the
 zone's SSL mode must be **Full (strict)**. Real client IPs arrive in
-`CF-Connecting-IP`; Apache's `X-Forwarded-*` headers are trusted by uvicorn
-(`--forwarded-allow-ips=127.0.0.1`).
+`CF-Connecting-IP`, which Apache must resolve with `mod_remoteip` (trusting
+only Cloudflare's ranges); Apache's `X-Forwarded-*` headers are then trusted by
+uvicorn (`--forwarded-allow-ips=127.0.0.1`) and the app
+(`FLOWBOARD_TRUSTED_PROXIES`).
 
 ## Health & logs
 

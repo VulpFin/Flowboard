@@ -119,6 +119,21 @@ class PasswordResetToken(UUIDPrimaryKeyMixin, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
 
+class LoginAttempt(UUIDPrimaryKeyMixin, Base):
+    """A password sign-in that failed or is being checked; see services/login_limits.py."""
+
+    __tablename__ = "login_attempts"
+    __table_args__ = (
+        Index("ix_login_attempts_name", "name_key", "created_at"),
+        Index("ix_login_attempts_address", "address_key", "created_at"),
+        Index("ix_login_attempts_created", "created_at"),
+    )
+
+    name_key: Mapped[str] = mapped_column(String(64), nullable=False)  # keyed hash of what was typed
+    address_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
 class UserSession(UUIDPrimaryKeyMixin, Base):
     """Server-side session registry: lets the user see/revoke sessions and lets
     us invalidate cookies on password change.  The cookie stores the session id

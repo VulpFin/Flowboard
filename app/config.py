@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     FLOWBOARD_ALLOW_REGISTRATION: bool = True
     FLOWBOARD_AI_LOG_PROMPTS: bool = False  # store prompt/response bodies in ai_usage (off by default)
     FLOWBOARD_PROXY_HEADERS: bool = True  # honour X-Forwarded-* from Apache
+    FLOWBOARD_TRUSTED_PROXIES: str = "127.0.0.1"  # whose X-Forwarded-* to believe; never "*"
 
     # --- calendars ----------------------------------------------------
     GOOGLE_CLIENT_ID: str = ""
@@ -92,6 +93,10 @@ class Settings(BaseSettings):
     @property
     def trusted_origins(self) -> List[str]:
         return _csv(self.FLOWBOARD_TRUSTED_ORIGINS)
+
+    @property
+    def trusted_proxies(self) -> List[str]:
+        return _csv(self.FLOWBOARD_TRUSTED_PROXIES)
 
     @property
     def is_test(self) -> bool:
