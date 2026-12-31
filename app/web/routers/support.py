@@ -18,9 +18,7 @@ router = APIRouter(tags=["support"])
 
 
 def _client_ip(request: Request) -> str:
-    fwd = request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for", "")
-    if fwd:
-        return fwd.split(",")[0].strip()
+    # Resolved by the proxy middleware; raw forwarding headers can be faked.
     return request.client.host if request.client else ""
 
 

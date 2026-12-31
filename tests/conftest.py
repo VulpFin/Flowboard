@@ -10,6 +10,7 @@ os.environ.update({
     "FLOWBOARD_CREDENTIAL_ENCRYPTION_KEY": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
     "FLOWBOARD_SITE_URL": "http://testserver",
     "FLOWBOARD_COOKIE_SECURE": "false",
+    "FLOWBOARD_TRUSTED_PROXIES": "testclient",  # what TestClient connects as
 })
 
 import pytest  # noqa: E402

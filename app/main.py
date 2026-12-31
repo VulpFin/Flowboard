@@ -103,7 +103,9 @@ def create_app() -> FastAPI:
     if settings.FLOWBOARD_PROXY_HEADERS:
         from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-        app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
+        # Only the local proxy is believed.  Trusting everyone would take the
+        # first X-Forwarded-For entry, which is whatever the visitor sent.
+        app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=settings.trusted_proxies)
     app.add_middleware(SecurityHeadersMiddleware)
     from . import ads_attribution  # inert unless FLOWBOARD_ADS_URL/TOKEN are set
     ads_attribution.install(app)

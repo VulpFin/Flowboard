@@ -20,6 +20,7 @@ See `.env.example` for a complete annotated template.
 | `FLOWBOARD_SESSION_MAX_AGE` | no | seconds |
 | `FLOWBOARD_AI_LOG_PROMPTS` | no | store prompt/response text in usage records |
 | `FLOWBOARD_PROXY_HEADERS` | no | honour X-Forwarded-* from Apache |
+| `FLOWBOARD_TRUSTED_PROXIES` | no | addresses whose X-Forwarded-* headers are believed, default `127.0.0.1`; never `*`, which lets visitors fake their address |
 | `SMTP_HOST/PORT/USER/PASSWORD/USE_TLS`, `EMAIL_FROM` | for password reset, invitations, digests and support | outgoing mail |
 | `FLOWBOARD_SUPPORT_EMAIL` | no | where the footer's *Contact support* form sends; defaults to the `EMAIL_FROM` address |
 | `FLOWBOARD_SUPPORT_MAX_PER_HOUR` | no | support reports per user (or per client IP when signed out), default 5 |

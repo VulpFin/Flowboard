@@ -18,6 +18,7 @@ from ...identity.oidc import PROVIDER_ID, OIDCClient, OIDCError
 from ...models import User, UserSession
 from ... import ads_attribution
 from ...services import auth as auth_service
+from ...services import login_limits
 from .. import deps
 
 router = APIRouter(tags=["auth"])
@@ -62,7 +63,15 @@ def login_page(request: Request, next: str = "/", user: Optional[User] = Depends
 def login_submit(request: Request, identifier: str = Form(...), password: str = Form(...), next: str = Form("/"), db: Session = Depends(get_db)):
     if not settings.TG11_LOCAL_LOGIN_ENABLED:
         return deps.render(request, "auth/login.html", {"next": _safe_next(next), "error": "Local login is disabled. Use TG11 sign-in."}, status_code=403)
+    attempt = login_limits.begin(db, identifier, request.client.host if request.client else "")
+    if attempt is None:
+        minutes = int(login_limits.WINDOW.total_seconds() // 60)
+        resp = deps.render(request, "auth/login.html", {"next": _safe_next(next), "error": f"Too many failed sign-ins. Wait {minutes} minutes and try again, or reset your password.", "identifier": identifier}, status_code=429)
+        resp.headers["Retry-After"] = str(minutes * 60)
+        return resp
     user = auth_service.authenticate(db, identifier, password)
+    if user is not None:
+        login_limits.succeeded(db, attempt)
     if user is None:
         return deps.render(request, "auth/login.html", {"next": _safe_next(next), "error": "Invalid email/username or password.", "identifier": identifier}, status_code=401)
     return _login_user(request, db, user, next)
@@ -135,6 +144,7 @@ def reset_submit(request: Request, token: str, password: str = Form(...), passwo
         auth_service.set_password(db, user, password)
     except auth_service.AuthError as exc:
         return deps.render(request, "auth/reset.html", {"token": token, "error": str(exc)}, status_code=400)
+    login_limits.clear_names(db, [user.email, user.username])
     return deps.redirect("/login?msg=Password+updated.+Please+sign+in.")
 
 
