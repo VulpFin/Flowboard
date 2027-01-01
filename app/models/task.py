@@ -112,9 +112,14 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             return False
         return self.scheduled_date is None or self.scheduled_date > today
 
-    @property
-    def is_overdue(self) -> bool:
-        return bool(self.due_at and not self.done and self.due_at < utcnow())
+    def is_overdue(self, now: datetime) -> bool:
+        """`now` is the user's own clock (clock.local_naive), which is how due
+        dates are entered.  A due date without a time lasts until that day is over."""
+        if self.due_at is None or self.done:
+            return False
+        if self.due and len(self.due) <= 10:
+            return self.due_at.date() < now.date()
+        return self.due_at < now
 
     @property
     def created(self) -> str:  # legacy template compatibility

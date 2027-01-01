@@ -471,13 +471,14 @@ def recent_activity(db: Session, board: Board, limit: int = 50) -> List[TaskActi
     return list(db.scalars(select(TaskActivity).where(TaskActivity.board_id == board.id).order_by(TaskActivity.created_at.desc()).limit(limit)))
 
 
-def board_stats(tasks: List[Task]) -> Dict[str, Any]:
+def board_stats(tasks: List[Task], now: datetime) -> Dict[str, Any]:
+    """`now` is the user's own clock, see Task.is_overdue."""
     open_tasks = [t for t in tasks if not t.done]
     return {
         "total": len(tasks),
         "open": len(open_tasks),
         "done": len(tasks) - len(open_tasks),
-        "overdue": sum(1 for t in open_tasks if t.is_overdue),
+        "overdue": sum(1 for t in open_tasks if t.is_overdue(now)),
         "blocked": sum(1 for t in open_tasks if t.status == "blocked"),
         "minutes_open": sum(t.estimate_min for t in open_tasks),
     }

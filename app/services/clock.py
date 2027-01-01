@@ -44,6 +44,11 @@ def local_now(user, *, now: Optional[datetime] = None) -> datetime:
     return base.astimezone(tz_for(user))
 
 
+def local_naive(user, *, now: Optional[datetime] = None) -> datetime:
+    """The user's wall clock without a timezone, to compare with `Task.due_at`."""
+    return local_now(user, now=now).replace(tzinfo=None)
+
+
 def local_today(user, *, now: Optional[datetime] = None) -> date:
     return local_now(user, now=now).date()
 

@@ -194,7 +194,7 @@ def test_assistant_rules_are_checked(db, alice, board, today):
         {"op": "update_task", "task_id": t.id, "fields": {"repeat": None}},
     ], {t.id: t})
     assert [o["fields"].get("repeat", "absent") for o in ops] == ["FREQ=WEEKLY;INTERVAL=1;BYDAY=TU", "absent", None]
-    assert '"repeat": "FREQ=DAILY' in assistant.serialise_board([t])
+    assert '"repeat": "FREQ=DAILY' in assistant.serialise_board([t], now=clock.local_naive(alice))
     tasks.update_task(db, board, t, {"repeat": None}, actor_id=alice.id)
     assert _done(db, board, alice, t) is None
 

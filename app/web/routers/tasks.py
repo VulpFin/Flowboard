@@ -16,7 +16,7 @@ from ...calendars import links as cal_links
 from ...db import get_db
 from ...models import Board, User
 from ...services import boards as board_service
-from ...services import repeats
+from ...services import clock, repeats
 from ...services import reflections as reflection_service
 from ...services import schedule as schedule_service
 from ...services import tasks as task_service
@@ -30,7 +30,7 @@ def _board_partial(request: Request, db: Session, board: Board, extra: Optional[
     tasks = task_service.list_tasks(db, board, include_done=False)
     user = getattr(request.state, "user", None)
     members = board_service.member_list(db, board)
-    ctx = {"columns": task_service.as_columns(tasks), "stats": task_service.board_stats(task_service.list_tasks(db, board, include_done=True)), "cal_links": cal_links.links_for_board(db, board), "can_edit": True, "connections": cal_links.list_connections(db, user) if user else [], "members": members, "member_names": {m["id"]: m["name"] for m in members}, "recent_done": task_service.recently_completed(db, board)}
+    ctx = {"columns": task_service.as_columns(tasks), "stats": task_service.board_stats(task_service.list_tasks(db, board, include_done=True), clock.local_naive(user)), "cal_links": cal_links.links_for_board(db, board), "can_edit": True, "connections": cal_links.list_connections(db, user) if user else [], "members": members, "member_names": {m["id"]: m["name"] for m in members}, "recent_done": task_service.recently_completed(db, board)}
     ctx.update(extra or {})
     return deps.render(request, "boards/_board.html", ctx)
 

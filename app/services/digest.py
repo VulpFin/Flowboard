@@ -141,6 +141,7 @@ def gather(db: Session, user: User, *, now: Optional[datetime] = None) -> Dict[s
     """Everything the digest talks about, for both the AI and the plain path."""
     cfg = load(user)
     today = clock.local_today(user, now=now)
+    local_now = clock.local_naive(user, now=now)
     since = _since(user, cfg, now=now)
     boards = _boards_for(db, user, cfg)
     scheduled: List[Tuple[Task, Board]] = []
@@ -158,7 +159,7 @@ def gather(db: Session, user: User, *, now: Optional[datetime] = None) -> Dict[s
                 newly_assigned.append((t, b))   # somebody else put this on your plate
             if t.scheduled_date == today:
                 scheduled.append((t, b))
-            if t.is_overdue:
+            if t.is_overdue(local_now):
                 overdue.append((t, b))
             elif t.due_at is not None and t.due_at.date() == today:
                 due_today.append((t, b))

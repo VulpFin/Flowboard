@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from ..models import AIChangeSet, Board, Task, User, utcnow
-from ..services import repeats
+from ..services import clock, repeats
 from ..services import tasks as task_service
 from .client import AIClient
 from .types import ChatMessage
@@ -88,7 +88,7 @@ Rules:
 """
 
 
-def serialise_board(tasks: List[Task], include_done: bool = False, limit: int = 200) -> str:
+def serialise_board(tasks: List[Task], include_done: bool = False, limit: int = 200, *, now: datetime) -> str:
     rows = []
     for t in tasks:
         if t.done and not include_done:
@@ -121,7 +121,7 @@ def serialise_board(tasks: List[Task], include_done: bool = False, limit: int = 
             row["assigned_to_id"] = t.assigned_to_id
         if t.instructions:
             row["has_instructions"] = True
-        if t.is_overdue:
+        if t.is_overdue(now):
             row["overdue"] = True
         rows.append(row)
         if len(rows) >= limit:
@@ -149,9 +149,10 @@ def user_context_block(user: Optional[User], tasks: List[Task], *, db: Optional[
 
 def build_messages(board: Board, tasks: List[Task], request_text: str, history: Optional[List[Dict[str, str]]] = None, include_done: bool = False, user: Optional[User] = None, db: Optional[Session] = None) -> List[ChatMessage]:
     now = datetime.now()
+    local_now = clock.local_naive(user)
     msgs = [ChatMessage(role="system", content=SYSTEM_PROMPT.format(today=now.strftime("%Y-%m-%d"), weekday=now.strftime("%A")))]
-    stats = task_service.board_stats(tasks)
-    msgs.append(ChatMessage(role="system", content=f"Board: {board.name}. {board.description or ''}\nStats: {json.dumps(stats)}\nTasks (JSON): {serialise_board(tasks, include_done)}"))
+    stats = task_service.board_stats(tasks, local_now)
+    msgs.append(ChatMessage(role="system", content=f"Board: {board.name}. {board.description or ''}\nStats: {json.dumps(stats)}\nTasks (JSON): {serialise_board(tasks, include_done, now=local_now)}"))
     ctx = user_context_block(user, tasks, db=db, board=board)
     if ctx:
         msgs.append(ChatMessage(role="system", content=ctx))

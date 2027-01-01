@@ -13,6 +13,7 @@ from ...db import get_db
 from ...models import Board, User
 from ...services import auth as auth_service
 from ...services import boards as board_service
+from ...services import clock
 from ...services import schedule as schedule_service
 from ...services import tasks as task_service
 from ...services import tutorial as tutorial_service
@@ -29,7 +30,7 @@ def board_list(request: Request, user: User = Depends(deps.get_current_user), db
     boards = board_service.list_boards_for_user(db, user, include_archived=True)
     counts, my_role = {}, {}
     for b in boards:
-        counts[b.id] = task_service.board_stats(task_service.list_tasks(db, b, include_done=True))
+        counts[b.id] = task_service.board_stats(task_service.list_tasks(db, b, include_done=True), clock.local_naive(user))
         m = board_service.membership_for(db, b, user)
         my_role[b.id] = m.role if m is not None else ""
     return deps.render(request, "boards/list.html", {"all_boards": boards, "counts": counts, "my_role": my_role, "default_board_id": user.profile.default_board_id if user.profile else None}, db=db)
@@ -59,7 +60,7 @@ def board_view(request: Request, background: BackgroundTasks, board: Board = Dep
     model = resolve_model(db, user, board)
     members = board_service.member_list(db, board)
     return deps.render(request, "boards/view.html", {
-        "columns": columns, "stats": task_service.board_stats(all_tasks), "ai_model": model.ref if model else None,
+        "columns": columns, "stats": task_service.board_stats(all_tasks, clock.local_naive(user)), "ai_model": model.ref if model else None,
         "ai_model_source": model.source if model else "",
         "quick_prompts": QUICK_PROMPTS, "can_edit": membership.role_enum.can_edit if membership else False,
         "cal_links": cal_links.links_for_board(db, board), "connections": cal_links.list_connections(db, user),

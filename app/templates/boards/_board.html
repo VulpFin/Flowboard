@@ -19,7 +19,7 @@
     <ul class="dcol" id="col-{{ ctx|replace(' ','_')|lower }}">
       {% for t in tasks %}
       <li class="cardwrap" data-task="{{ t.id }}">
-        <div class="card {% if t.is_overdue %}overdue{% endif %} {% if t.status == 'blocked' %}blocked{% endif %} {% if t.is_later(today) %}later{% endif %}">
+        <div class="card {% if t.is_overdue(local_now) %}overdue{% endif %} {% if t.status == 'blocked' %}blocked{% endif %} {% if t.is_later(local_now.date()) %}later{% endif %}">
           <div class="cardhead" role="button" tabindex="0" title="Click to expand / collapse">
             <span class="caret small">▸</span>
             <span class="title">{{ t.title }}{% if t.ai_generated %} <span class="tag" title="Created by the assistant">AI</span>{% endif %}{% if t.instructions %} <span class="tag" title="Has step-by-step instructions">📝</span>{% endif %}</span>

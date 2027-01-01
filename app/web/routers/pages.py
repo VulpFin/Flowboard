@@ -26,6 +26,7 @@ from ...calendars.providers import CALENDAR_PROVIDERS, GOOGLE_CALENDAR_SCOPES
 from ...models import User
 from ...services import auth as auth_service
 from ...services import boards as board_service
+from ...services import clock
 from ...services import tasks as task_service
 from ...calendars import links as calendar_links
 from .. import deps
@@ -148,7 +149,7 @@ def home(request: Request, user: Optional[User] = Depends(deps.get_current_user_
     default_board = auth_service.ensure_default_board(db, user)
     boards = board_service.list_boards_for_user(db, user)
     counts = {
-        board.id: task_service.board_stats(task_service.list_tasks(db, board, include_done=True))
+        board.id: task_service.board_stats(task_service.list_tasks(db, board, include_done=True), clock.local_naive(user))
         for board in boards
     }
     return deps.render(request, "pages/dashboard.html", {
