@@ -21,13 +21,13 @@
       {% for v, label in due_options.items() %}<option value="{{ v }}" {% if f.due == v %}selected{% endif %}>{{ label }}</option>{% endfor %}
     </select>
     <input name="tag" value="{{ f.tag }}" list="search-tags" placeholder="Any tag" aria-label="Tag" autocomplete="off">
-    <datalist id="search-tags">{% for t in results.tags %}<option value="{{ t }}"></option>{% endfor %}</datalist>
     {% if shared %}<label class="check"><input type="checkbox" name="mine" value="1" {% if f.mine %}checked{% endif %}> Assigned to me</label>{% endif %}
     {% if search_boards|selectattr('is_archived')|list %}<label class="check"><input type="checkbox" name="archived" value="1" {% if f.archived %}checked{% endif %}> Archived boards too</label>{% endif %}
   </div>
 </form>
 
 <section id="results" aria-live="polite">
+  <datalist id="search-tags">{% for t in results.tags %}<option value="{{ t }}"></option>{% endfor %}</datalist>{# here so it follows the boards searched #}
   <p class="muted small">{{ results.total }} task{{ '' if results.total == 1 else 's' }}{% if results.pages > 1 %} · page {{ results.page }} of {{ results.pages }}{% endif %}{% if filtered %} · <a href="/search">Clear search</a>{% endif %}</p>
   {% if unknown_board %}<p class="muted">That board doesn’t exist, or you no longer have access to it.</p>
   {% elif not results.hits %}<p class="muted">No tasks match.{% if f.status == 'open' and filtered %} Only open tasks were searched: choose “Open and done” to include finished ones.{% endif %}</p>{% endif %}

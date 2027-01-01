@@ -178,6 +178,14 @@ def test_odd_input_is_harmless(client, db, alice, work):
     assert "<script>alert(1)" not in page and "&lt;script&gt;alert(1)" in page
 
 
+def test_tag_suggestions_refresh_with_the_results(client, db, alice, work, home):
+    add(db, work, "a", tags=["worktag"])
+    add(db, home, "b", tags=["hometag"])
+    client.login("alice@example.com")
+    swapped = client.get(f"/search?board={work.id}").text.split('<section id="results"')[1].split("</section>")[0]  # what hx-select keeps
+    assert '<option value="worktag">' in swapped and "hometag" not in swapped
+
+
 def test_result_opens_its_card(client, db, alice, bob, work):
     t = add(db, work, "zebra")
     other = add(db, board_service.create_board(db, bob, name="Bob"), "hidden")
