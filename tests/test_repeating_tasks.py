@@ -239,6 +239,11 @@ def test_planning_waits_for_the_day(db, alice, board):
     schedule.auto_schedule(db, alice, board, today=today)
     assert t.scheduled_date == friday - timedelta(days=1)  # its own day is full
     assert monthly.scheduled_date is None
+    monthly.scheduled_date, monthly.scheduled_start = today, "09:00"
+    db.flush()
+    schedule.auto_schedule(db, alice, board, today=today, reschedule_all=True)
+    assert (monthly.scheduled_date, monthly.scheduled_start) == (None, None)  # its slot was given away
+    t.scheduled_date, full.scheduled_date = friday - timedelta(days=1), friday
     plan = planner.plan_schedule(tasks.tasks_by_id(db, board))[0]
     assert plan == [full]
     full.done = True

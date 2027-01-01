@@ -468,6 +468,10 @@ def auto_schedule(db: Session, user: User, board: Board, *, only_ids: Optional[s
             if d is not None and not d.done and d.scheduled_date and d.scheduled_date >= earliest:
                 earliest = d.scheduled_date + timedelta(days=1)
         days = _days_to_try(t, sorted(caps), earliest)
+        if not days:
+            # left for later; its old slot was not reserved, so it can't keep it
+            t.scheduled_date = t.scheduled_start = None
+            continue
         for day in days:
             cap = caps[day]
             if cap.fits(t):
