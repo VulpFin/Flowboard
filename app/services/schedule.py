@@ -413,6 +413,19 @@ def _caps_for_owner(db: Session, owner: User, today: date, horizon: int, moving_
     return caps
 
 
+def _days_to_try(t: Task, days: List[date], earliest: date) -> List[date]:
+    """First day with room - but a repeating task belongs on the day it is due,
+    or else as shortly before it as possible.  One that is due after the horizon
+    is left for later."""
+    days = [d for d in days if d >= earliest]
+    due = t.due_at.date() if t.repeat and t.due_at else None
+    if not days or due is None or due <= days[0]:
+        return days
+    if due > days[-1]:
+        return []
+    return [d for d in reversed(days) if d <= due] + [d for d in days if d > due]
+
+
 def auto_schedule(db: Session, user: User, board: Board, *, only_ids: Optional[set] = None, today: Optional[date] = None, reschedule_all: bool = False) -> int:
     """Assign `scheduled_date` (+ `scheduled_start`) to open tasks respecting the
     daily capacity, the energy curve and calendar busy time of whoever the task
@@ -454,9 +467,12 @@ def auto_schedule(db: Session, user: User, board: Board, *, only_ids: Optional[s
             d = tasks.get(dep)
             if d is not None and not d.done and d.scheduled_date and d.scheduled_date >= earliest:
                 earliest = d.scheduled_date + timedelta(days=1)
-        for day in sorted(caps):
-            if day < earliest:
-                continue
+        days = _days_to_try(t, sorted(caps), earliest)
+        if not days:
+            # left for later; its old slot was not reserved, so it can't keep it
+            t.scheduled_date = t.scheduled_start = None
+            continue
+        for day in days:
             cap = caps[day]
             if cap.fits(t):
                 slot = cap.place(t)
@@ -468,8 +484,8 @@ def auto_schedule(db: Session, user: User, board: Board, *, only_ids: Optional[s
         else:
             # does not fit anywhere in the horizon (task bigger than any day) ->
             # first enabled day, visibly over capacity rather than lost
-            for day in sorted(caps):
-                if caps[day].enabled and day >= earliest:
+            for day in days:
+                if caps[day].enabled:
                     slot = caps[day].place(t)
                     caps[day].add(t, slot=slot)
                     t.scheduled_date = day

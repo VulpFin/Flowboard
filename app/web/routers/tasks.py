@@ -3,7 +3,7 @@
 """Task routes (HTMX partials) + planner + ICS exports, all board-scoped."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -16,6 +16,7 @@ from ...calendars import links as cal_links
 from ...db import get_db
 from ...models import Board, User
 from ...services import boards as board_service
+from ...services import clock, repeats
 from ...services import reflections as reflection_service
 from ...services import schedule as schedule_service
 from ...services import tasks as task_service
@@ -29,14 +30,22 @@ def _board_partial(request: Request, db: Session, board: Board, extra: Optional[
     tasks = task_service.list_tasks(db, board, include_done=False)
     user = getattr(request.state, "user", None)
     members = board_service.member_list(db, board)
-    ctx = {"columns": task_service.as_columns(tasks), "stats": task_service.board_stats(task_service.list_tasks(db, board, include_done=True)), "cal_links": cal_links.links_for_board(db, board), "can_edit": True, "connections": cal_links.list_connections(db, user) if user else [], "members": members, "member_names": {m["id"]: m["name"] for m in members}, "recent_done": task_service.recently_completed(db, board)}
+    ctx = {"columns": task_service.as_columns(tasks), "stats": task_service.board_stats(task_service.list_tasks(db, board, include_done=True), clock.local_naive(user)), "cal_links": cal_links.links_for_board(db, board), "can_edit": True, "connections": cal_links.list_connections(db, user) if user else [], "members": members, "member_names": {m["id"]: m["name"] for m in members}, "recent_done": task_service.recently_completed(db, board)}
     ctx.update(extra or {})
     return deps.render(request, "boards/_board.html", ctx)
 
 
+def _repeat_from_form(freq: Optional[str], every: str, days: List[str], month_day: str) -> Optional[str]:
+    try:
+        return repeats.from_form(freq, every, days, month_day)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
 @router.post("/tasks", dependencies=[Depends(deps.csrf_protect)])
-def add_task(request: Request, title: str = Form(...), description: str = Form(""), estimate_min: int = Form(30), importance: int = Form(3), due: Optional[str] = Form(None), energy: str = Form("medium"), depends_on: Optional[str] = Form(None), use_ai: Optional[str] = Form(None), use_ai_fields: Optional[str] = Form(None), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def add_task(request: Request, title: str = Form(...), description: str = Form(""), estimate_min: int = Form(30), importance: int = Form(3), due: Optional[str] = Form(None), energy: str = Form("medium"), depends_on: Optional[str] = Form(None), use_ai: Optional[str] = Form(None), use_ai_fields: Optional[str] = Form(None), repeat_freq: Optional[str] = Form(None), repeat_every: str = Form("1"), repeat_days: List[str] = Form([]), repeat_day: str = Form(""), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     data = {"title": title, "description": description, "estimate_min": estimate_min, "importance": importance, "due": due, "energy": energy, "depends_on": (depends_on or "").split()}
+    data["repeat"] = _repeat_from_form(repeat_freq, repeat_every, repeat_days, repeat_day)
     ai_error = None
     if use_ai or use_ai_fields:
         res = ai_enrich.enrich(db, user, board, title, description, task_service.list_tasks(db, board, include_done=True), fields=bool(use_ai_fields))
@@ -87,7 +96,7 @@ def mark_done(request: Request, background: BackgroundTasks, task_id: str, actua
     task_service.complete_task(db, board, t, actor_id=user.id, timed_min=elapsed)
     cal_links.queue_board_sync(db, background, board)
     if deps.is_htmx(request):
-        return _board_partial(request, db, board, _reflect_ctx(user, t, actual_min=elapsed))
+        return _board_partial(request, db, board, {**_reflect_ctx(user, t, actual_min=elapsed), "reflect_next": task_service.next_occurrence(db, t)})
     return deps.redirect(f"/boards/{board_service.ref_for(board, user)}/")
 
 
@@ -99,10 +108,24 @@ def undo_done(request: Request, background: BackgroundTasks, task_id: str, board
     if t is None:
         raise HTTPException(404, "Task not found")
     title = t.title
+    events = cal_links.linked_events(db, board)  # the next occurrence of a repeating task may go
     task_service.undo_completion(db, board, t, actor_id=user.id)
+    cal_links.queue_board_sync(db, background, board, before=events)
+    if deps.is_htmx(request):
+        return _board_partial(request, db, board, {"reflect_task": None, "undone": True, "undone_title": title, "undone_next": task_service.next_occurrence(db, t)})
+    return deps.redirect(f"/boards/{board_service.ref_for(board, user)}/")
+
+
+@router.post("/tasks/{task_id}/skip", dependencies=[Depends(deps.csrf_protect)])
+def skip_task(request: Request, background: BackgroundTasks, task_id: str, board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+    """Leave out one occurrence of a repeating task."""
+    t = task_service.get_task(db, board, task_id)
+    if t is None:
+        raise HTTPException(404, "Task not found")
+    task_service.skip_occurrence(db, board, t, actor_id=user.id)
     cal_links.queue_board_sync(db, background, board)
     if deps.is_htmx(request):
-        return _board_partial(request, db, board, {"reflect_task": None, "undone": True, "undone_title": title})
+        return _board_partial(request, db, board)
     return deps.redirect(f"/boards/{board_service.ref_for(board, user)}/")
 
 
@@ -229,14 +252,17 @@ def edit_task_form(request: Request, task_id: str, board: Board = Depends(deps.c
 
 
 @router.post("/tasks/{task_id}/edit", dependencies=[Depends(deps.csrf_protect)])
-def edit_task(request: Request, background: BackgroundTasks, task_id: str, title: str = Form(...), description: str = Form(""), estimate_min: int = Form(30), importance: int = Form(3), due: Optional[str] = Form(None), energy: str = Form("medium"), contexts: str = Form(""), depends_on: str = Form(""), status: str = Form("open"), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def edit_task(request: Request, background: BackgroundTasks, task_id: str, title: str = Form(...), description: str = Form(""), estimate_min: int = Form(30), importance: int = Form(3), due: Optional[str] = Form(None), energy: str = Form("medium"), contexts: str = Form(""), depends_on: str = Form(""), status: str = Form("open"), repeat_freq: Optional[str] = Form(None), repeat_every: str = Form("1"), repeat_days: List[str] = Form([]), repeat_day: str = Form(""), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     t = task_service.get_task(db, board, task_id)
     if t is None:
         raise HTTPException(404, "Task not found")
     patch = {"title": title, "description": description, "estimate_min": estimate_min, "importance": importance, "due": due, "energy": energy, "status": status,
              "contexts": [c.strip() for c in contexts.split(",") if c.strip()] or t.contexts, "depends_on": depends_on.split()}
+    if repeat_freq is not None:  # a form without the repeat fields leaves the rule alone
+        patch["repeat"] = _repeat_from_form(repeat_freq, repeat_every, repeat_days, repeat_day)
+    events = cal_links.linked_events(db, board)  # reopening a repeating task may remove the next one
     task_service.update_task(db, board, t, patch, actor_id=user.id)
-    cal_links.queue_board_sync(db, background, board)
+    cal_links.queue_board_sync(db, background, board, before=events)
     return _board_partial(request, db, board) if deps.is_htmx(request) else deps.redirect(f"/boards/{board_service.ref_for(board, user)}/")
 
 
@@ -290,22 +316,22 @@ def clear_all(request: Request, background: BackgroundTasks, board: Board = Depe
 # --- planner --------------------------------------------------------------
 
 @router.post("/plan", dependencies=[Depends(deps.csrf_protect)])
-def plan(request: Request, window: Optional[str] = Form(None), start_context: Optional[str] = Form(None), board: Board = Depends(deps.current_board), db: Session = Depends(get_db)):
+def plan(request: Request, window: Optional[str] = Form(None), start_context: Optional[str] = Form(None), board: Board = Depends(deps.current_board), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     window_used = task_service.clamp_int(window, 15, 24 * 60, 480)
     tasks = task_service.tasks_by_id(db, board)
-    plan_list, _grouped, total, switches = plan_schedule(tasks, window_minutes=window_used, start_context=start_context or None)
+    plan_list, _grouped, total, switches = plan_schedule(tasks, window_minutes=window_used, start_context=start_context or None, today=clock.local_today(user))
     payload = [{"id": t.id, "title": t.title, "estimate_min": t.estimate_min, "importance": t.importance, "due": t.due, "context": t.primary_context} for t in plan_list]
     return deps.render(request, "boards/_plan.html", {"plan": payload, "total": total, "switches": switches, "window_used": window_used, "start_context": start_context or ""})
 
 
 @router.get("/plan.ics")
-def plan_ics(ids: Optional[str] = Query(None), window: Optional[str] = Query(None), start_context: Optional[str] = Query(None), board: Board = Depends(deps.current_board), db: Session = Depends(get_db)):
+def plan_ics(ids: Optional[str] = Query(None), window: Optional[str] = Query(None), start_context: Optional[str] = Query(None), board: Board = Depends(deps.current_board), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     window_used = task_service.clamp_int(window, 15, 24 * 60, 480)
     tasks = task_service.tasks_by_id(db, board)
     if ids:
         planned = [tasks[i] for i in ids.split(",") if i in tasks and not tasks[i].done]
     else:
-        planned, _, _, _ = plan_schedule(tasks, window_minutes=window_used, start_context=start_context or None)
+        planned, _, _, _ = plan_schedule(tasks, window_minutes=window_used, start_context=start_context or None, today=clock.local_today(user))
     budget, chosen = 0, []
     for t in planned:
         if budget + t.estimate_min > window_used:

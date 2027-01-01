@@ -8,10 +8,10 @@
     {% if reflect_actual_min %}
     {# the focus timer measured the real duration - record that rather than the estimate #}
     <input type="hidden" name="actual_min" value="{{ reflect_actual_min }}">
-    <span>“{{ reflect_task.title }}” done — you focused for {{ reflect_actual_min }} min (estimated {{ reflect_task.estimate_min }}). Record that?</span>
+    <span>“{{ reflect_task.title }}” done — you focused for {{ reflect_actual_min }} min (estimated {{ reflect_task.estimate_min }}). Record that?{% if reflect_next %} <span class="muted small">🔁 Next one: {{ reflect_next.due }}.</span>{% endif %}</span>
     <button type="submit" name="quick" value="1" class="btn primary mini">Yes, {{ reflect_actual_min }} min</button>
     {% else %}
-    <span>“{{ reflect_task.title }}” done — took about as long as planned ({{ reflect_task.estimate_min }} min)?</span>
+    <span>“{{ reflect_task.title }}” done — took about as long as planned ({{ reflect_task.estimate_min }} min)?{% if reflect_next %} <span class="muted small">🔁 Next one: {{ reflect_next.due }}.</span>{% endif %}</span>
     <button type="submit" name="quick" value="1" class="btn primary mini">Yes</button>
     {% endif %}
     {# inside the form, so htmx sends the hidden actual_min along and the full form is pre-filled #}
@@ -25,6 +25,7 @@
   <form class="focuscard reflectcard stack" hx-post="/boards/{{ board_ref }}/tasks/{{ reflect_task.id }}/reflect" hx-target="#reflect-slot" hx-swap="outerHTML">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <h3>Nice — “{{ reflect_task.title }}” is done ✔</h3>
+    {% if reflect_next %}<p class="small">🔁 It repeats {{ reflect_next.repeat|repeat_text }}. Next one: <b>{{ reflect_next.due }}</b>.</p>{% endif %}
     <p class="muted small">Four quick questions so the assistant learns how <i>you</i> work. Estimated {{ reflect_task.estimate_min }} min · planned energy {{ reflect_task.energy }}.</p>
     <label>How long did it actually take?{% if reflect_actual_min %} <span class="muted small">(focus timer: {{ reflect_actual_min }} min)</span>{% endif %} <span class="row"><input type="number" name="actual_min" min="1" max="1440" placeholder="minutes" value="{{ reflect_actual_min or reflect_task.last_actual_min or '' }}" autofocus> <span class="muted small">min</span></span></label>
     <label>How much energy did it really take?
@@ -45,7 +46,7 @@
   </form>
 </div>
 {% elif undone %}
-<div class="flash ok autohide">Put “{{ undone_title }}” back on the board — it's open again.</div>
+<div class="flash ok autohide">Put “{{ undone_title }}” back on the board — it's open again.{% if undone_next %} The next one, due {{ undone_next.due }}, stays because it was already changed.{% endif %}</div>
 {% elif thanks %}
 <div class="flash ok autohide">Thanks — your calibration profile was updated. <a href="/settings/schedule">See it</a></div>
 {% endif %}

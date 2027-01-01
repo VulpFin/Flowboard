@@ -300,3 +300,14 @@ button.mini, input.mini, select.mini { font-size: .78rem; padding: .15rem .45rem
   .recentdone-list li { flex-wrap: wrap; gap: 6px; }
   .recentdone-title { flex-basis: 100%; white-space: normal; }
 }
+/* repeating tasks: show only the fields of the chosen kind of repeat */
+.repeatfields{display:inline-flex;flex-wrap:wrap;gap:.4rem;align-items:center}
+.repeatfields label{flex-direction:row;align-items:center;gap:.3rem}
+.repeatfields input[type=number]{width:4.5rem}
+.rep-days{display:inline-flex;flex-wrap:wrap;gap:.3rem}
+.repeatfields:has(option[value=none]:checked) .rep-every,.repeatfields:has(option[value=WEEKDAYS]:checked) .rep-every,
+.repeatfields:not(:has(option[value=DAILY]:checked)) .u-day,
+.repeatfields:not(:has(option[value=WEEKLY]:checked)) :is(.u-week,.rep-days),
+.repeatfields:not(:has(option[value=MONTHLY]:checked)) :is(.u-month,.rep-monthday){display:none}
+.card.later{opacity:.7}
+.cardwrap.open .card.later{opacity:1}

@@ -9,8 +9,8 @@
       <li class="op op-{{ op.op }}">
         {% if cs.status in ('proposed', 'partial') %}<input type="checkbox" name="op" value="{{ loop.index0 }}" checked>{% endif %}
         <b>{{ op.op | replace('_', ' ') }}</b>
-        {% if op.op == 'create_task' %}“{{ op.fields.title }}”{% if op.fields.estimate_min %} · {{ op.fields.estimate_min }}m{% endif %}{% if op.fields.due %} · due {{ op.fields.due }}{% endif %}{% if op.fields.contexts %} · {{ op.fields.contexts|join(', ') }}{% endif %}{% if op.fields.depends_on %} · after {{ op.fields.depends_on|join(', ') }}{% endif %}
-        {% else %}“{{ op.task_title }}”{% if op.op == 'update_task' %}: {% for k, v in op.fields.items() %}<code>{{ k }}={{ v }}</code> {% endfor %}{% endif %}{% endif %}
+        {% if op.op == 'create_task' %}“{{ op.fields.title }}”{% if op.fields.estimate_min %} · {{ op.fields.estimate_min }}m{% endif %}{% if op.fields.due %} · due {{ op.fields.due }}{% endif %}{% if op.fields.repeat %} · 🔁 {{ op.fields.repeat|repeat_text }}{% endif %}{% if op.fields.contexts %} · {{ op.fields.contexts|join(', ') }}{% endif %}{% if op.fields.depends_on %} · after {{ op.fields.depends_on|join(', ') }}{% endif %}
+        {% else %}“{{ op.task_title }}”{% if op.op == 'update_task' %}: {% for k, v in op.fields.items() %}<code>{{ k }}={{ v|repeat_text if k == 'repeat' else v }}</code> {% endfor %}{% endif %}{% endif %}
         {% if op.reason %}<div class="muted small">{{ op.reason }}</div>{% endif %}
       </li>
     {% endfor %}

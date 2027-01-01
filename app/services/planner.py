@@ -4,7 +4,7 @@
 operating on ORM tasks of a single board)."""
 from __future__ import annotations
 from typing import Dict, List, Tuple, Set, Optional
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from ..models import Task
 from .tasks import parse_due as _parse_due
 
@@ -73,8 +73,10 @@ def group_by_context(tasks: List[Task]):
     return d
 
 
-def plan_schedule(tasks: Dict[str, Task], window_minutes: Optional[int] = None, start_context: Optional[str] = None):
+def plan_schedule(tasks: Dict[str, Task], window_minutes: Optional[int] = None, start_context: Optional[str] = None, *, today: Optional[date] = None):
+    """`today` is the user's own date: repeating tasks wait for their day."""
     now = datetime.now()
+    today = today or now.date()
     ordered = topo_sort_available(tasks)
 
     # real done from DB
@@ -94,7 +96,7 @@ def plan_schedule(tasks: Dict[str, Task], window_minutes: Optional[int] = None, 
     # main loop: rebuild candidate pool each iteration using updated virt_done
     while remaining > 0:
         # candidates are pending, unpicked, unblocked
-        cands = [t for t in ordered if (not t.done) and (t.id not in virt_done) and is_unblocked(t)]
+        cands = [t for t in ordered if (not t.done) and (t.id not in virt_done) and is_unblocked(t) and not t.is_later(today)]
         if not cands:
             break
 

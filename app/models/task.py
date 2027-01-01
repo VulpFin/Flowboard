@@ -21,6 +21,7 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         Index("ix_tasks_board_done", "board_id", "done"),
         Index("ix_tasks_board_due", "board_id", "due_at"),
+        Index("ix_tasks_repeat_from_id", "repeat_from_id", unique=True),
     )
 
     board_id: Mapped[str] = mapped_column(ForeignKey("boards.id", ondelete="CASCADE"), nullable=False)
@@ -52,6 +53,10 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     assigned_to_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)  # board member who owns this task
     assigned_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # when the current assignee got it
     assigned_by_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)  # who gave it to them (for "assigned to you" notices)
+
+    repeat: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)  # rule, see services/repeats.py
+    repeat_anchor: Mapped[Optional[date]] = mapped_column(Date, nullable=True)  # day the rule put this one on; `due` may be moved
+    repeat_from_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)  # the completed task this one follows
 
     # ---- convenience accessors (keep templates/planner unchanged) -------
     @property
@@ -93,8 +98,28 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         return c[0] if c else "General"
 
     @property
-    def is_overdue(self) -> bool:
-        return bool(self.due_at and not self.done and self.due_at < utcnow())
+    def repeat_rule(self):
+        from ..services import repeats
+
+        try:
+            return repeats.parse(self.repeat)
+        except ValueError:
+            return None
+
+    def is_later(self, today: date) -> bool:
+        """A repeating task whose day has not come: shown, but not suggested yet."""
+        if not self.repeat or self.done or self.due_at is None or self.due_at.date() <= today:
+            return False
+        return self.scheduled_date is None or self.scheduled_date > today
+
+    def is_overdue(self, now: datetime) -> bool:
+        """`now` is the user's own clock (clock.local_naive), which is how due
+        dates are entered.  A due date without a time lasts until that day is over."""
+        if self.due_at is None or self.done:
+            return False
+        if self.due and len(self.due) <= 10:
+            return self.due_at.date() < now.date()
+        return self.due_at < now
 
     @property
     def created(self) -> str:  # legacy template compatibility
@@ -121,6 +146,7 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "scheduled_date": self.scheduled_date.isoformat() if self.scheduled_date else None,
             "scheduled_start": self.scheduled_start,
             "assigned_to_id": self.assigned_to_id,
+            "repeat": self.repeat,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 

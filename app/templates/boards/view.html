@@ -35,6 +35,7 @@
     </select>
     <input name="due" placeholder="Due: YYYY-MM-DD [HH:MM]" title="Due date" />
     <select name="energy" title="Energy"><option value="low">low energy</option><option value="medium" selected>medium energy</option><option value="high">high energy</option></select>
+    {% set rep = none %}{% include "boards/_repeat_fields.html" %}
     <input name="depends_on" placeholder="Depends on (task ids)" title="Space separated task ids" />
     <label class="check"><input type="checkbox" name="use_ai" {% if ai_model %}checked{% endif %} {% if not ai_model %}disabled{% endif %}> AI contexts</label>
     <label class="check"><input type="checkbox" name="use_ai_fields" {% if not ai_model %}disabled{% endif %}> AI estimate/importance/energy</label>

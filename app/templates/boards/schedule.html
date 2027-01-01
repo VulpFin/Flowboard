@@ -31,7 +31,7 @@
     <ul class="plain">
     {% for t in tasks %}
       <li class="schedtask {% if t.board_id != board.id %}other{% endif %} {% if t.energy == 'high' %}high{% endif %}">
-        <div>{% if t.scheduled_start %}<span class="slot">{{ t.scheduled_start }}</span> {% endif %}<b>{{ t.title }}</b> <span class="muted small">{{ t.estimate_min }}m · {{ t.energy }}{% if t.due %} · due {{ t.due }}{% endif %}{% if t.rollover_count %} · ↻{{ t.rollover_count }}{% endif %}{% if t.assigned_to_id and member_names.get(t.assigned_to_id) %} · 👤 {{ member_names[t.assigned_to_id] }}{% endif %}</span></div>
+        <div>{% if t.scheduled_start %}<span class="slot">{{ t.scheduled_start }}</span> {% endif %}<b>{{ t.title }}</b> <span class="muted small">{{ t.estimate_min }}m · {{ t.energy }}{% if t.due %} · due {{ t.due }}{% endif %}{% if t.repeat %} · 🔁 {{ t.repeat|repeat_text }}{% endif %}{% if t.rollover_count %} · ↻{{ t.rollover_count }}{% endif %}{% if t.assigned_to_id and member_names.get(t.assigned_to_id) %} · 👤 {{ member_names[t.assigned_to_id] }}{% endif %}</span></div>
         {% if t.board_id != board.id %}<div class="muted small">{{ board_names[t.board_id].icon }} {{ board_names[t.board_id].name }}</div>
         {% elif can_edit %}
         <form method="post" action="/boards/{{ board_ref }}/tasks/{{ t.id }}/schedule" class="row">
