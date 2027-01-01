@@ -1,0 +1,14 @@
+{# Repeat fields of the add and edit forms.  `rep` is the task's Rule, or None.
+   styles.css shows only the fields that belong to the chosen kind. #}
+<span class="repeatfields">
+  <select name="repeat_freq" title="Repeat: when it is done, the next one appears" aria-label="Repeat">
+    <option value="none">Doesn't repeat</option>
+    <option value="DAILY" {% if rep and rep.freq == 'DAILY' %}selected{% endif %}>Repeats daily</option>
+    <option value="WEEKDAYS">Repeats Mon–Fri</option>
+    <option value="WEEKLY" {% if rep and rep.freq == 'WEEKLY' %}selected{% endif %}>Repeats weekly</option>
+    <option value="MONTHLY" {% if rep and rep.freq == 'MONTHLY' %}selected{% endif %}>Repeats monthly</option>
+  </select>
+  <label class="rep-every">every <input name="repeat_every" type="number" min="1" max="365" value="{{ rep.interval if rep else 1 }}" aria-label="Repeat every"> <span class="u-day">day(s)</span><span class="u-week">week(s)</span><span class="u-month">month(s)</span></label>
+  <span class="rep-days" title="Leave all off to use the due date's weekday">{% for code, name in [('MO','Mon'),('TU','Tue'),('WE','Wed'),('TH','Thu'),('FR','Fri'),('SA','Sat'),('SU','Sun')] %}<label class="segopt"><input type="checkbox" name="repeat_days" value="{{ code }}" {% if rep and loop.index0 in rep.days %}checked{% endif %}> {{ name }}</label>{% endfor %}</span>
+  <label class="rep-monthday" title="Shorter months use their last day. Leave empty to use the due date's day.">on day <input name="repeat_day" type="number" min="1" max="31" value="{{ rep.month_day or '' if rep else '' }}" placeholder="due" aria-label="Day of the month"></label>
+</span>

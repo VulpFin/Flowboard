@@ -325,6 +325,8 @@ def cmd_add_task(args) -> int:
                 item["contexts"] = args.context
             if args.tag:
                 item["tags"] = args.tag
+            if args.repeat:
+                item["repeat"] = args.repeat
             if args.depends_on:
                 item["depends_on"] = args.depends_on
             items = [item]
@@ -379,6 +381,7 @@ def cmd_add_task(args) -> int:
                     "importance": task.importance,
                     "estimate_min": task.estimate_min,
                     "due": task.due,
+                    "repeat": task.repeat,
                 })
             db.flush()
     except ValueError as exc:  # raised inside the session, so nothing was saved
@@ -433,6 +436,7 @@ def main(argv=None) -> int:
     at.add_argument("--importance", type=int, help="1-5 (default 3)")
     at.add_argument("--energy", help="low, medium or high (default medium)")
     at.add_argument("--due", help="due date, in the formats the web UI accepts")
+    at.add_argument("--repeat", help="repeat rule: FREQ=DAILY, FREQ=WEEKLY;BYDAY=MO,TH or FREQ=MONTHLY;BYMONTHDAY=15, each with an optional ;INTERVAL=n")
     at.add_argument("--context", action="append", help="repeatable, max 3; omit to let Flowboard infer them")
     at.add_argument("--tag", action="append", help="repeatable")
     at.add_argument("--depends-on", dest="depends_on", action="append", help="repeatable; task id this one depends on")

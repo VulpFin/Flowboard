@@ -19,6 +19,7 @@ from ..config import settings
 from ..db import get_db
 from ..models import Board, BoardRole, User, UserSession
 from ..services import auth as auth_service
+from ..services import repeats
 from ..services.boards import BoardAccessDenied, BoardNotFound, get_board_for_user, list_boards_for_user
 
 TEMPLATES_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "templates")
@@ -26,6 +27,7 @@ templates = Jinja2Templates(directory=TEMPLATES_DIR)
 from .mdlite import md_lite  # noqa: E402
 
 templates.env.filters["md"] = md_lite
+templates.env.filters["repeat_text"] = repeats.describe
 
 
 def _ref_for(board, user):

@@ -10,7 +10,8 @@ from typing import Any, Dict, Iterable, List, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Board, Task, TaskActivity, utcnow
+from ..models import Board, CalendarEventLink, Task, TaskActivity, User, utcnow
+from . import clock, repeats
 
 VALID_ENERGY = {"low", "medium", "high"}
 DUE_FORMATS = ("%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d %H:%M", "%Y/%m/%d", "%Y-%m-%dT%H:%M")
@@ -100,6 +101,7 @@ def create_task(db: Session, board: Board, data: Dict[str, Any], *, actor_id: Op
     energy = (data.get("energy") or "medium").strip().lower()
     contexts = data.get("contexts") or auto_contexts(f"{title} {data.get('description', '')}")
     due = normalize_due(data.get("due"))
+    rule = repeats.parse(data.get("repeat"))
     task = Task(
         board_id=board.id,
         created_by_id=actor_id,
@@ -118,13 +120,17 @@ def create_task(db: Session, board: Board, data: Dict[str, Any], *, actor_id: Op
     task.contexts = [str(c)[:32] for c in contexts][:3]
     task.depends_on = _resolve_dep_ids(db, board, data.get("depends_on") or [])
     task.tags = data.get("tags") or []
+    if rule is not None:
+        today = _local_today(db, actor_id)
+        task.repeat = str(rule.filled(task.due_at.date() if task.due_at else today))
+        _settle_repeat(task, today, restart=True)
     db.add(task)
     db.flush()
     log_activity(db, board, task_id=task.id, actor_id=actor_id, actor_kind=actor_kind, action="created", summary=f"Created “{task.title}”")
     return task
 
 
-UPDATABLE = {"title", "description", "estimate_min", "importance", "energy", "due", "contexts", "depends_on", "tags", "manual_order", "status", "parent_id", "last_actual_min", "scheduled_date", "scheduled_start", "instructions", "assigned_to_id"}
+UPDATABLE = {"title", "description", "estimate_min", "importance", "energy", "due", "contexts", "depends_on", "tags", "manual_order", "status", "parent_id", "last_actual_min", "scheduled_date", "scheduled_start", "instructions", "assigned_to_id", "repeat"}
 
 
 def normalize_hhmm(value: Any) -> Optional[str]:
@@ -144,7 +150,8 @@ def normalize_hhmm(value: Any) -> Optional[str]:
 def update_task(db: Session, board: Board, task: Task, patch: Dict[str, Any], *, actor_id: Optional[str] = None, actor_kind: str = "user") -> Task:
     assert task.board_id == board.id
     changes = {}
-    for key, value in patch.items():
+    # the repeat rule is read last: it takes the days it leaves out from the due date
+    for key, value in sorted(patch.items(), key=lambda kv: kv[0] == "repeat"):
         if key not in UPDATABLE:
             continue
         if key == "title":
@@ -189,10 +196,23 @@ def update_task(db: Session, board: Board, task: Task, patch: Dict[str, Any], *,
             value = normalize_hhmm(value)
         elif key == "assigned_to_id":
             value = (str(value).strip()[:36] or None) if value else None
+        elif key == "repeat":
+            try:
+                rule = repeats.parse(value)
+            except ValueError:
+                continue
+            value = str(rule.filled(task.due_at.date() if task.due_at else _local_today(db, actor_id))) if rule else None
         old = getattr(task, key)
         if old != value:
             changes[key] = {"from": old, "to": value}
             setattr(task, key, value)
+    if task.repeat and ("repeat" in changes or "due" in changes):
+        before = task.due
+        # "every 3 days" counts from the day it was moved to; weekdays and days of
+        # the month stay as chosen, so moving one of those moves only that one
+        _settle_repeat(task, _local_today(db, actor_id), restart="repeat" in changes or task.repeat_rule.freq == "DAILY")
+        if task.due != before:
+            changes["due"] = {"from": changes.get("due", {}).get("from"), "to": task.due}
     if changes:
         if "status" in changes:
             task.done = task.status == "done"
@@ -204,7 +224,129 @@ def update_task(db: Session, board: Board, task: Task, patch: Dict[str, Any], *,
             task.assigned_by_id = actor_id if task.assigned_to_id else None
         db.flush()
         log_activity(db, board, task_id=task.id, actor_id=actor_id, actor_kind=actor_kind, action="updated", summary=f"Updated “{task.title}” ({', '.join(changes)})", data=changes)
+        if task.done and "status" in changes:
+            _create_next(db, board, task, actor_id=actor_id)
+        elif changes.get("status", {}).get("from") == "done":
+            _withdraw_next(db, board, task)
     return task
+
+
+# --- repeating tasks ------------------------------------------------------
+# Completing a repeating task leaves it done, with its date, time and answers,
+# and creates the next occurrence as a task of its own.  History, undo and the
+# calendar event of each day therefore work as they do for any other task.
+
+def _local_today(db: Session, user_id: Optional[str]) -> date:
+    return clock.local_today(db.get(User, user_id) if user_id else None)
+
+
+def _set_due_date(task: Task, day: date) -> None:
+    """Move the due date, keeping the time of day."""
+    at = task.due_at.time() if task.due_at else datetime.min.time()
+    task.due_at = datetime.combine(day, at)
+    task.due = normalize_due(task.due_at.strftime("%Y-%m-%d %H:%M"))
+
+
+def _settle_repeat(task: Task, today: date, *, restart: bool) -> None:
+    """Give a repeating task the dates it needs: it always has a due date."""
+    if task.due_at is None:
+        _set_due_date(task, task.repeat_rule.next_after(today, today - timedelta(days=1)))
+        restart = True
+    if restart or task.repeat_anchor is None:
+        task.repeat_anchor = task.due_at.date()
+
+
+def next_occurrence(db: Session, task: Task) -> Optional[Task]:
+    """The task created when this one was completed."""
+    return db.scalar(select(Task).where(Task.repeat_from_id == task.id, Task.board_id == task.board_id))
+
+
+def _current_occurrence(db: Session, board: Board, task_id: str) -> str:
+    """Follow completed repeating tasks to the one that is open now."""
+    task = get_task(db, board, task_id)
+    while task is not None and task.done:
+        following = next_occurrence(db, task)
+        if following is None:
+            break
+        task = following
+    return task.id if task is not None else task_id
+
+
+def _replace_dependency(tasks: Iterable[Task], old_id: str, new_id: str) -> None:
+    for t in tasks:
+        if old_id in t.depends_on:
+            t.depends_on = [new_id if d == old_id else d for d in t.depends_on]
+
+
+def _create_next(db: Session, board: Board, task: Task, *, actor_id: Optional[str] = None) -> Optional[Task]:
+    """Create the occurrence after a completed one.  Call after a flush: on
+    SQLite that holds the write lock, so two requests can't both create it."""
+    rule = task.repeat_rule
+    if rule is None or next_occurrence(db, task) is not None:
+        return None
+    today = _local_today(db, actor_id)
+    anchor = task.repeat_anchor or (task.due_at.date() if task.due_at else today)
+    try:
+        day = rule.next_after(anchor, max(anchor, today))  # missed days are skipped, not piled up
+    except (ValueError, OverflowError):  # past the last year there is
+        return None
+    copied = ("board_id", "created_by_id", "title", "description", "estimate_min", "importance", "energy", "due_at", "contexts_json", "tags_json",
+              "manual_order", "last_actual_min", "completions", "parent_id", "ai_generated", "instructions",
+              "assigned_to_id", "assigned_at", "assigned_by_id", "repeat")
+    following = Task(**{name: getattr(task, name) for name in copied}, status="open", repeat_anchor=day, repeat_from_id=task.id)
+    following.depends_on = [_current_occurrence(db, board, d) for d in task.depends_on]
+    _set_due_date(following, day)
+    if task.scheduled_date:
+        following.scheduled_date, following.scheduled_start = day, task.scheduled_start
+    db.add(following)
+    db.flush()
+    # a later occurrence that was created while this one was still open
+    _replace_dependency(
+        [t for t in list_tasks(db, board) if t.repeat_from_id and t.due_at and t.id != following.id and t.due_at.date() > anchor],
+        task.id, following.id)
+    for link in db.scalars(select(CalendarEventLink).where(CalendarEventLink.task_id == task.id, CalendarEventLink.auto_update.is_(True), CalendarEventLink.sync_status != "orphaned")):
+        # no event yet; queue_board_sync() creates it
+        db.add(CalendarEventLink(task_id=following.id, board_id=board.id, user_id=link.user_id, connection_id=link.connection_id, provider=link.provider,
+                                 external_calendar_id=link.external_calendar_id, external_event_id="", sync_status="pending"))
+    db.flush()
+    log_activity(db, board, task_id=following.id, actor_kind="system", action="repeated", summary=f"“{task.title}” repeats {rule.text}; next due {following.due}")
+    return following
+
+
+def _withdraw_next(db: Session, board: Board, task: Task) -> None:
+    """Remove the next occurrence after its completion was undone, unless
+    someone has already worked on it."""
+    following = next_occurrence(db, task)
+    if following is None or following.done:
+        return
+    if db.scalar(select(TaskActivity.id).where(TaskActivity.task_id == following.id, TaskActivity.action != "repeated").limit(1)) is not None:
+        return
+    _replace_dependency(list_tasks(db, board), following.id, task.id)
+    db.delete(following)
+    db.flush()
+
+
+def skip_occurrence(db: Session, board: Board, task: Task, *, actor_id: Optional[str] = None) -> bool:
+    """Move an open repeating task to its next date without completing it."""
+    assert task.board_id == board.id
+    rule = task.repeat_rule
+    if rule is None or task.done:
+        return False
+    today = _local_today(db, actor_id)
+    anchor = task.repeat_anchor or task.due_at.date()
+    try:
+        day = rule.next_after(anchor, max(anchor, today - timedelta(days=1)))
+    except (ValueError, OverflowError):
+        return False
+    before = task.due
+    _set_due_date(task, day)
+    task.repeat_anchor = day
+    task.rollover_count = 0
+    if task.scheduled_date:
+        task.scheduled_date = day
+    db.flush()
+    log_activity(db, board, task_id=task.id, actor_id=actor_id, action="skipped", summary=f"Skipped “{task.title}” ({before}); next due {task.due}")
+    return True
 
 
 def complete_task(db: Session, board: Board, task: Task, *, actor_id: Optional[str] = None, actor_kind: str = "user", done: bool = True, timed_min: Optional[int] = None) -> Task:
@@ -221,6 +363,10 @@ def complete_task(db: Session, board: Board, task: Task, *, actor_id: Optional[s
         task.completions = (task.completions or 0) + 1
     db.flush()
     log_activity(db, board, task_id=task.id, actor_id=actor_id, actor_kind=actor_kind, action="completed" if done else "reopened", summary=f"{'Completed' if done else 'Reopened'} “{task.title}”", data=data)
+    if done:
+        _create_next(db, board, task, actor_id=actor_id)
+    else:
+        _withdraw_next(db, board, task)
     return task
 
 
@@ -272,6 +418,7 @@ def undo_completion(db: Session, board: Board, task: Task, *, actor_id: Optional
     task.completed_at = None
     db.flush()
     log_activity(db, board, task_id=task.id, actor_id=actor_id, actor_kind=actor_kind, action="reopened", summary=f"Undid completion of “{task.title}”")
+    _withdraw_next(db, board, task)
     return task
 
 

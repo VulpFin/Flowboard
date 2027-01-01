@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* **Repeating tasks.** A task can repeat daily, Monday to Friday, weekly on chosen days, or monthly, and every 2, 3 or more of those. When you mark it done, the next one appears with its new date, and the finished one stays in your history. Missed days don't pile up, *Undo* takes the next one back, and *Skip this one* moves on without marking it done. Plan and Auto-schedule keep a repeating task for its own day, a task in your calendar gets a new event each time, and the assistant can set repeats too. `app.cli add-task` has a new `--repeat` option.
 * **Limits on failed sign-ins.** After 10 wrong passwords for one account from the same address, Flowboard refuses more for 15 minutes. Wider limits cover one address trying many accounts, and many addresses trying one account. Resetting your password lifts the limit on your account, and signing in with TG11 is not affected.
 * **Visitor addresses can no longer be faked.** Address blocks, session records and the support form's hourly limit now use the address the server itself saw, not one the visitor can send.
 * **More accurate CalDAV busy time.** A repeating all-day event with an end date, which is how SOGo saves one, now counts on every day instead of only the first. All-day events, and events with no time zone, now block the hours of your own day; before, they were read as UTC and could spill into the day before or after. Choosing another calendar takes effect at once instead of after up to 15 minutes.

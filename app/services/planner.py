@@ -94,7 +94,7 @@ def plan_schedule(tasks: Dict[str, Task], window_minutes: Optional[int] = None, 
     # main loop: rebuild candidate pool each iteration using updated virt_done
     while remaining > 0:
         # candidates are pending, unpicked, unblocked
-        cands = [t for t in ordered if (not t.done) and (t.id not in virt_done) and is_unblocked(t)]
+        cands = [t for t in ordered if (not t.done) and (t.id not in virt_done) and is_unblocked(t) and not t.is_later(now.date())]
         if not cands:
             break
 

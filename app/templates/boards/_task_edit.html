@@ -14,6 +14,10 @@
     <input name="depends_on" value="{{ t.depends_on|join(' ') }}" placeholder="Depends on (ids)">
   </div>
   <div class="row">
+    {% set rep = t.repeat_rule %}{% include "boards/_repeat_fields.html" %}
+    {% if rep and rep.freq != 'DAILY' %}<span class="muted small">Changing the due date moves only this one.</span>{% endif %}
+  </div>
+  <div class="row">
     <button type="submit" class="btn primary">Save</button>
     <button type="button" hx-get="/boards/{{ board_ref }}/" hx-select="#board" hx-target="#board" hx-swap="outerHTML">Cancel</button>
   </div>

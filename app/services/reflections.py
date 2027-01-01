@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from ..models import Board, Task, TaskReflection, User, UserProfile, utcnow
 from . import clock
+from . import tasks as task_service
 
 ENERGY_RANK = {"low": 0, "medium": 1, "high": 2}
 RANK_ENERGY = {v: k for k, v in ENERGY_RANK.items()}
@@ -49,6 +50,9 @@ def record(db: Session, user: User, board: Board, task: Task, *, actual_min: Opt
     db.add(r)
     if r.actual_min:
         task.last_actual_min = r.actual_min
+        following = task_service.next_occurrence(db, task)
+        if following is not None and not following.done:
+            following.last_actual_min = r.actual_min  # created before this answer
     db.flush()
     refresh_profile(db, user)
     return r

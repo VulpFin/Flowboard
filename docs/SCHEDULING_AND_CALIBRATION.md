@@ -70,6 +70,29 @@ schedule page (and via *Roll over now*): unfinished tasks whose day has passed l
 day and slot, get `rollover_count += 1`, and are re-placed by `auto_schedule` on the next
 day with room. Turn it off with the *auto rollover* checkbox.
 
+## Repeating tasks
+`tasks.repeat` holds a small subset of an RRULE, parsed by `services/repeats.py`:
+`FREQ=DAILY`, `FREQ=WEEKLY;BYDAY=MO,TH` or `FREQ=MONTHLY;BYMONTHDAY=31` (shorter months use
+their last day), each with an optional `INTERVAL`. End dates, counts and "first Monday" are
+refused, not approximated.
+
+* **Completing** a repeating task leaves it done and creates the next occurrence as a new
+  row, whose `repeat_from_id` points back (unique, so there is only ever one). It copies the
+  task's fields, assignee and last measured time, and dependencies on other repeating tasks
+  move to their current occurrence.
+* **Dates.** A repeating task always has a due date; without one it gets the first date of
+  the rule. The next date is the first after both `repeat_anchor` (the day the rule gave this
+  occurrence) and today in the time zone of whoever completed it, so missed days are skipped.
+  Moving the due date of a weekly or monthly task moves only that occurrence; a daily rule
+  counts on from the new date.
+* **Undo** deletes the next occurrence, unless it is done or its activity log shows a change.
+* **Skip** moves the open task to its next date without counting a completion.
+* **Planning.** *Plan* and the digest's "start with" leave a repeating task out until the day
+  it is due or scheduled. *Auto-schedule* tries the due day, then the days before it, then
+  later ones, and leaves a task that is due after the horizon unscheduled.
+* **Calendars.** Each occurrence has its own event; no RRULE is sent or exported. The next
+  event is created when the current task is completed, unless its event was deleted by hand.
+
 ## Completion reflections → calibration
 Marking a task done records a reflection. Which form you get depends on how much we
 already know (`reflections.should_ask_full`):

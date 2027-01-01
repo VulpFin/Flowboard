@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from ..models import AIChangeSet, Board, Task, User, utcnow
+from ..services import repeats
 from ..services import tasks as task_service
 from .client import AIClient
 from .types import ChatMessage
@@ -41,6 +42,7 @@ TASK_FIELDS_SCHEMA = {
         "tags": {"type": "array", "items": {"type": "string"}},
         "scheduled_date": {"type": ["string", "null"], "description": "YYYY-MM-DD day the task should be worked on (respect the user's daily capacity), null to unschedule"},
         "scheduled_start": {"type": ["string", "null"], "description": "HH:MM start time inside that day; put high-energy work in the user's high-energy blocks"},
+        "repeat": {"type": ["string", "null"], "description": "repeat rule, null to stop repeating. FREQ=DAILY, FREQ=WEEKLY;BYDAY=MO,TH or FREQ=MONTHLY;BYMONTHDAY=15, each with an optional ;INTERVAL=n. No end date or count."},
         "assigned_to_id": {"type": ["string", "null"], "description": "id of the board member who should do this (only ids listed in the members block), null to unassign"},
     },
 }
@@ -78,6 +80,7 @@ Rules:
 - Estimates are minutes (5-1440). Importance 1-5 (5 critical). Energy low/medium/high.
 - `scheduled_date` is the day the user plans to *work on* a task (distinct from `due`). When scheduling, never exceed the daily capacity given in the work-schedule block; spill extra work to the next free day.
 - `scheduled_start` (HH:MM) is the slot inside that day. Respect the energy curve: high-energy tasks belong in high-energy blocks, and never place work on top of the meeting minutes reported for that day.
+- A task with a `repeat` rule comes back by itself: completing it creates the next one. Use one repeating task for routine work, never a copy per day. Deleting it ends the whole series; to end it after this time, set `repeat` to null.
 - On a shared board you may set `assigned_to_id` to one of the member ids listed in the members block; schedule that task against *that* member's free minutes.
 - If a calibration block is present, apply it: scale estimates by the user's real time ratio, and be more concrete when their clarity ratings are low.
 - If the request is ambiguous, ask a clarifying question in `message` and return no operations.
@@ -112,6 +115,8 @@ def serialise_board(tasks: List[Task], include_done: bool = False, limit: int = 
             row["scheduled"] = t.scheduled_date.isoformat()
         if t.scheduled_start:
             row["at"] = t.scheduled_start
+        if t.repeat:
+            row["repeat"] = t.repeat
         if t.assigned_to_id:
             row["assigned_to_id"] = t.assigned_to_id
         if t.instructions:
@@ -169,6 +174,12 @@ def _validate_operations(ops: List[Dict[str, Any]], known_ids: Dict[str, Task], 
             val = op["fields"]["assigned_to_id"]
             if val and str(val) not in (member_ids or set()):
                 op["fields"].pop("assigned_to_id")  # never assign to someone who is not a member
+        if "repeat" in op["fields"]:
+            try:
+                rule = repeats.parse(op["fields"]["repeat"])
+                op["fields"]["repeat"] = str(rule) if rule else None
+            except ValueError:
+                op["fields"].pop("repeat")  # a rule Flowboard can't follow
         if op["op"] == "create_task":
             if not (op["fields"].get("title") or "").strip():
                 continue
