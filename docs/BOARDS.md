@@ -44,6 +44,20 @@ or `BoardAccessDenied` if the role is insufficient. FastAPI dependencies
 Tasks are always looked up **through the board** (`tasks.get_task(db, board,
 id)`), so a task id from another board resolves to nothing.
 
+## Search across boards
+
+`GET /search` (`services/search.py`) is the one place that reads tasks from many
+boards at once. Its boards come only from `boards.list_boards_for_user`:
+accepted memberships on boards that are not deleted. A `board` filter can only
+narrow that set, and a board you cannot see gives the same answer as one that
+does not exist. Archived boards are left out unless asked for or picked by name.
+
+Filters are `q`, `board` (id), `tag` (matches contexts and tags), `due`
+(`overdue`, `today`, `week`, `none`), `status` (`open`, `done`, `all`), `mine`
+and `archived`. Due dates are compared with the user's local time. A task due on
+a day without a time counts as overdue in search only after that day ends; the
+board's own overdue count starts at midnight UTC that day.
+
 ## Membership and invitations (2.3)
 
 `board_memberships(board_id, user_id, role, invited_by_id, accepted)` with

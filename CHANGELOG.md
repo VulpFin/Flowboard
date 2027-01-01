@@ -6,6 +6,7 @@
 * **Visitor addresses can no longer be faked.** Address blocks, session records and the support form's hourly limit now use the address the server itself saw, not one the visitor can send.
 * **More accurate CalDAV busy time.** A repeating all-day event with an end date, which is how SOGo saves one, now counts on every day instead of only the first. All-day events, and events with no time zone, now block the hours of your own day; before, they were read as UTC and could spill into the day before or after. Choosing another calendar takes effect at once instead of after up to 15 minutes.
 * **Your changes survive a lost connection.** If the connection drops while a task is being added to a CalDAV calendar, Flowboard checks whether the event arrived before it reports a problem. Adding it again no longer replaces what you have added to the event in SOGo.
+* **Search tasks across all your boards.** The 🔍 button at the top finds tasks by words in the title, description, instructions or tags, and can narrow them by board, due date, tag, open or done, and assigned to you. Choosing an open task opens its card on the board; a finished one can be reopened from the results. Search covers only boards you belong to.
 
 ## 2.8.0 — 2026-12-30
 

@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Search tasks · {{ site_name }}{% endblock %}
+{% block content %}
+<h2>Search tasks</h2>
+<form class="panel searchform" method="get" action="/search" role="search"
+      hx-get="/search" hx-trigger="input changed delay:250ms from:#search-q, change, submit" hx-target="#results" hx-select="#results" hx-swap="outerHTML" hx-replace-url="true" hx-sync="this:replace">
+  <div class="searchrow">
+    <input id="search-q" type="search" name="q" value="{{ f.q }}" maxlength="200" placeholder="Words in the title, description or tags" aria-label="Words to find" autocomplete="off" autofocus>
+    <button type="submit" class="btn primary">Search</button>
+  </div>
+  <div class="searchfilters">
+    <select name="board" aria-label="Board">
+      <option value="">All boards</option>
+      {% if unknown_board %}<option value="{{ f.board }}" selected>Unavailable board</option>{% endif %}
+      {% for b in search_boards %}<option value="{{ b.id }}" {% if f.board == b.id %}selected{% endif %}>{{ b.icon }} {{ b.name }}{% if b.owner_id != user.id %} · {{ b.owner.username }}{% endif %}{% if b.is_archived %} (archived){% endif %}</option>{% endfor %}
+    </select>
+    <select name="status" aria-label="Open or done">
+      {% for v, label in status_options.items() %}<option value="{{ v }}" {% if f.status == v %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <select name="due" aria-label="Due date">
+      {% for v, label in due_options.items() %}<option value="{{ v }}" {% if f.due == v %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <input name="tag" value="{{ f.tag }}" list="search-tags" placeholder="Any tag" aria-label="Tag" autocomplete="off">
+    <datalist id="search-tags">{% for t in results.tags %}<option value="{{ t }}"></option>{% endfor %}</datalist>
+    {% if shared %}<label class="check"><input type="checkbox" name="mine" value="1" {% if f.mine %}checked{% endif %}> Assigned to me</label>{% endif %}
+    {% if search_boards|selectattr('is_archived')|list %}<label class="check"><input type="checkbox" name="archived" value="1" {% if f.archived %}checked{% endif %}> Archived boards too</label>{% endif %}
+  </div>
+</form>
+
+<section id="results" aria-live="polite">
+  <p class="muted small">{{ results.total }} task{{ '' if results.total == 1 else 's' }}{% if results.pages > 1 %} · page {{ results.page }} of {{ results.pages }}{% endif %}{% if filtered %} · <a href="/search">Clear search</a>{% endif %}</p>
+  {% if unknown_board %}<p class="muted">That board doesn’t exist, or you no longer have access to it.</p>
+  {% elif not results.hits %}<p class="muted">No tasks match.{% if f.status == 'open' and filtered %} Only open tasks were searched: choose “Open and done” to include finished ones.{% endif %}</p>{% endif %}
+  <ul class="hits">
+    {% for h in results.hits %}{% set t = h.task %}{% set ref = ref_for(h.board, user) %}
+    <li class="card hit {% if h.overdue %}overdue{% endif %} {% if t.done %}isdone{% endif %}" {% if h.board.color %}style="border-left:4px solid {{ h.board.color }}"{% endif %}>
+      <div class="title">{% if t.done %}{{ t.title }}{% else %}<a href="/boards/{{ ref }}/?task={{ t.id }}">{{ t.title }}</a>{% endif %}</div>
+      {% if t.description %}<div class="hitdesc small">{{ t.description|truncate(180) }}</div>{% endif %}
+      <div class="meta">
+        <a href="/boards/{{ ref }}/">{{ h.board.icon }} {{ h.board.name }}</a>{% if h.board.owner_id != user.id %} <span class="tag">shared</span>{% endif %}{% if h.board.is_archived %} <span class="tag">archived</span>{% endif %}
+        {% if t.done %}<span class="tag ok">done</span>{% elif t.status == 'blocked' %}<span class="tag">blocked</span>{% endif %}
+        {% if t.due %}<span class="tag {% if h.overdue %}bad{% endif %}">{{ 'overdue' if h.overdue else 'due' }} {{ t.due }}</span>{% endif %}
+        {% if t.assigned_to_id %}<span class="tag">👤 {{ 'you' if t.assigned_to_id == user.id else names.get(t.assigned_to_id, 'someone') }}</span>{% endif %}
+        {% for c in (t.contexts + t.tags)|unique %}<span class="tag">{{ c }}</span> {% endfor %}
+      </div>
+      {% if t.done and h.board.id in can_edit_ids %}
+      <form method="post" action="/boards/{{ ref }}/tasks/{{ t.id }}/undone"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="mini" title="Put “{{ t.title }}” back on the board">Reopen</button></form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% if results.pages > 1 %}
+  <nav class="row" aria-label="Pages">
+    {% if results.page > 1 %}<a class="btn" href="{{ page_url(results.page - 1) }}">Previous</a>{% endif %}
+    {% if results.page < results.pages %}<a class="btn" href="{{ page_url(results.page + 1) }}">Next</a>{% endif %}
+  </nav>
+  {% endif %}
+</section>
+{% endblock %}
