@@ -260,8 +260,9 @@ def edit_task(request: Request, background: BackgroundTasks, task_id: str, title
              "contexts": [c.strip() for c in contexts.split(",") if c.strip()] or t.contexts, "depends_on": depends_on.split()}
     if repeat_freq is not None:  # a form without the repeat fields leaves the rule alone
         patch["repeat"] = _repeat_from_form(repeat_freq, repeat_every, repeat_days, repeat_day)
+    events = cal_links.linked_events(db, board)  # reopening a repeating task may remove the next one
     task_service.update_task(db, board, t, patch, actor_id=user.id)
-    cal_links.queue_board_sync(db, background, board)
+    cal_links.queue_board_sync(db, background, board, before=events)
     return _board_partial(request, db, board) if deps.is_htmx(request) else deps.redirect(f"/boards/{board_service.ref_for(board, user)}/")
 
 
@@ -315,22 +316,22 @@ def clear_all(request: Request, background: BackgroundTasks, board: Board = Depe
 # --- planner --------------------------------------------------------------
 
 @router.post("/plan", dependencies=[Depends(deps.csrf_protect)])
-def plan(request: Request, window: Optional[str] = Form(None), start_context: Optional[str] = Form(None), board: Board = Depends(deps.current_board), db: Session = Depends(get_db)):
+def plan(request: Request, window: Optional[str] = Form(None), start_context: Optional[str] = Form(None), board: Board = Depends(deps.current_board), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     window_used = task_service.clamp_int(window, 15, 24 * 60, 480)
     tasks = task_service.tasks_by_id(db, board)
-    plan_list, _grouped, total, switches = plan_schedule(tasks, window_minutes=window_used, start_context=start_context or None)
+    plan_list, _grouped, total, switches = plan_schedule(tasks, window_minutes=window_used, start_context=start_context or None, today=clock.local_today(user))
     payload = [{"id": t.id, "title": t.title, "estimate_min": t.estimate_min, "importance": t.importance, "due": t.due, "context": t.primary_context} for t in plan_list]
     return deps.render(request, "boards/_plan.html", {"plan": payload, "total": total, "switches": switches, "window_used": window_used, "start_context": start_context or ""})
 
 
 @router.get("/plan.ics")
-def plan_ics(ids: Optional[str] = Query(None), window: Optional[str] = Query(None), start_context: Optional[str] = Query(None), board: Board = Depends(deps.current_board), db: Session = Depends(get_db)):
+def plan_ics(ids: Optional[str] = Query(None), window: Optional[str] = Query(None), start_context: Optional[str] = Query(None), board: Board = Depends(deps.current_board), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     window_used = task_service.clamp_int(window, 15, 24 * 60, 480)
     tasks = task_service.tasks_by_id(db, board)
     if ids:
         planned = [tasks[i] for i in ids.split(",") if i in tasks and not tasks[i].done]
     else:
-        planned, _, _, _ = plan_schedule(tasks, window_minutes=window_used, start_context=start_context or None)
+        planned, _, _, _ = plan_schedule(tasks, window_minutes=window_used, start_context=start_context or None, today=clock.local_today(user))
     budget, chosen = 0, []
     for t in planned:
         if budget + t.estimate_min > window_used:

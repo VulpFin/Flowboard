@@ -107,7 +107,8 @@ def parse(value: Any) -> Optional[Rule]:
         return None
     try:
         parts = dict(p.split("=", 1) for p in text.split(";") if p)
-        parts.pop("WKST", None)
+        if parts.get("WKST") == "MO":  # weeks start on Monday here
+            del parts["WKST"]
         freq = parts.pop("FREQ")
         interval = _number(parts.pop("INTERVAL", 1), 1, MAX_INTERVAL)
         days = tuple(sorted({DAYS.index(d.strip()) for d in parts.pop("BYDAY", "").split(",") if d.strip()}))

@@ -38,7 +38,7 @@ def test_next_date(rule, anchor, after, expected):
 
 
 @pytest.mark.parametrize("bad", ["weekly", "FREQ=HOURLY", "FREQ=DAILY;COUNT=3", "FREQ=WEEKLY;UNTIL=20270101", "FREQ=MONTHLY;BYDAY=1MO",
-                                 "FREQ=DAILY;INTERVAL=0", "FREQ=DAILY;INTERVAL=x", "FREQ=MONTHLY;BYMONTHDAY=32", "FREQ=DAILY;BYMONTHDAY=3"])
+                                 "FREQ=DAILY;INTERVAL=0", "FREQ=DAILY;INTERVAL=x", "FREQ=MONTHLY;BYMONTHDAY=32", "FREQ=DAILY;BYMONTHDAY=3", "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=SU"])
 def test_rules_it_cannot_follow_are_refused(bad):
     with pytest.raises(ValueError):
         repeats.parse(bad)
@@ -291,6 +291,20 @@ def test_each_occurrence_gets_its_own_calendar_event(client, db, alice, board, t
     assert calls == [("create", today), ("create", today + timedelta(days=1))]
     client.post(f"/boards/personal/tasks/{t.id}/undone", headers=HTMX)
     assert calls[2:] == [("delete", "event-2")]
+    client.post(f"/boards/personal/tasks/{t.id}/done", headers=HTMX)
+    client.post(f"/boards/personal/tasks/{t.id}/edit", data={"title": t.title, "due": t.due, "status": "open"}, headers=HTMX)  # a form left open
+    assert calls[3:] == [("create", today + timedelta(days=1)), ("delete", "event-4")]
+
+
+@pytest.mark.parametrize("zone", ["Pacific/Kiritimati", "Pacific/Pago_Pago"])  # a day or more apart, so one always differs from the server
+def test_plan_uses_the_users_own_day(client, db, alice, board, zone):
+    alice.profile.timezone = zone
+    today = clock.local_today(alice)
+    _make(db, board, alice, today, title="Due today here")
+    _make(db, board, alice, today + timedelta(days=1), title="Due tomorrow here")
+    client.login("alice@example.com")
+    for page in (client.post("/boards/personal/plan", headers=HTMX).text, client.get("/boards/personal/plan.ics").text):
+        assert "Due today here" in page and "Due tomorrow here" not in page
 
 
 def test_add_task_from_the_command_line(db, alice, capsys):
