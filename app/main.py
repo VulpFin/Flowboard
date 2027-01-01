@@ -26,6 +26,7 @@ from .web.routers import auth as auth_router
 from .web.routers import boards as boards_router
 from .web.routers import calendars as calendars_router
 from .web.routers import pages as pages_router
+from .web.routers import search as search_router
 from .web.routers import settings as settings_router
 from .web.routers import support as support_router
 from .web.routers import tasks as tasks_router
@@ -122,6 +123,7 @@ def create_app() -> FastAPI:
     app.include_router(tasks_router.router)
     app.include_router(ai_router.router)
     app.include_router(admin_router.router)
+    app.include_router(search_router.router)
     app.include_router(settings_router.router)
     app.include_router(calendars_router.router)
     app.include_router(support_router.router)

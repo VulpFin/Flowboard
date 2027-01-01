@@ -46,7 +46,7 @@ def board_create(request: Request, name: str = Form(...), description: str = For
 
 
 @router.get("/boards/{slug}/")
-def board_view(request: Request, background: BackgroundTasks, board: Board = Depends(deps.current_board), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
+def board_view(request: Request, background: BackgroundTasks, task: Optional[str] = None, board: Board = Depends(deps.current_board), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     membership = board_service.membership_for(db, board, user)
     if membership and membership.role_enum.can_edit:
         try:
@@ -57,6 +57,8 @@ def board_view(request: Request, background: BackgroundTasks, board: Board = Dep
     tasks = task_service.list_tasks(db, board, include_done=False)
     columns = task_service.as_columns(tasks)
     all_tasks = task_service.list_tasks(db, board, include_done=True)
+    # a search result links here with ?task=<id>: open that card
+    found = task_service.get_task(db, board, task) if task else None
     model = resolve_model(db, user, board)
     members = board_service.member_list(db, board)
     return deps.render(request, "boards/view.html", {
@@ -68,6 +70,7 @@ def board_view(request: Request, background: BackgroundTasks, board: Board = Dep
         "board_settings": board_service.board_settings(board),
         "members": members, "member_names": {m["id"]: m["name"] for m in members},
         "recent_done": task_service.recently_completed(db, board),
+        "expand_task": found.id if found is not None else None,
     }, db=db)
 
 

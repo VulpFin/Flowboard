@@ -286,6 +286,17 @@ button.mini, input.mini, select.mini { font-size: .78rem; padding: .15rem .45rem
 @media (max-width:900px){.demo-layout{grid-template-columns:1fr}.demo-tabs{flex-direction:row;overflow-x:auto;padding-bottom:.3rem;scroll-snap-type:x proximity}.demo-tab{flex:0 0 auto;width:auto;scroll-snap-align:start;align-items:center;padding:.5rem .75rem .65rem}.demo-tab-text small{display:none}}
 @media (prefers-reduced-motion:reduce){.demo-shot,.demo-bar i{transition:none}}
 
+/* ---- search across boards ---- */
+.searchform{display:flex;flex-direction:column;gap:.6rem}
+.searchrow{display:flex;gap:.5rem}.searchrow input{flex:1 1 auto;min-width:0;font-size:1.05rem}
+.searchfilters{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}.searchfilters select,.searchfilters>input{flex:1 1 9rem;min-width:0;max-width:16rem}
+.cardwrap{scroll-margin:6rem 0 1rem}
+.hits{list-style:none;margin:0 0 1rem;padding:0;display:flex;flex-direction:column;gap:.5rem}
+.hit .title,.hit .hitdesc{overflow-wrap:anywhere}.hit .title a{color:var(--text)}
+.hit .meta{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;margin:.3rem 0 0}
+.hit.isdone .title{text-decoration:line-through;opacity:.72}
+.hit form{margin:.4rem 0 0}
+@media (max-width:700px){.searchfilters select,.searchfilters>input{flex:1 1 40%;max-width:none;min-height:44px}.searchfilters label.check{min-height:44px}.hit .title a{display:inline-block;padding:.35rem 0}.hit form button{min-height:44px;padding:.5rem .8rem;font-size:.9rem}}
 
 /* Recently completed - the undo shelf at the foot of a board. Completed tasks
    are filtered out of every column, so without this there is no way back from

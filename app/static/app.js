@@ -75,6 +75,9 @@
         try { localStorage.setItem(flag, '1'); } catch (e) {}
       }
     }
+    // the card we were sent to may sit in a list that is closed
+    const target = forceExpand && board.querySelector('.cardwrap[data-task="' + forceExpand + '"]');
+    if (target) { collapsed.delete(target.closest('.col').dataset.context); saveSet('cols', collapsed); }
     board.querySelectorAll('.col').forEach(function (col) {
       const ctx = col.dataset.context;
       if (collapsed.has(ctx)) col.classList.add('collapsed');
@@ -111,9 +114,11 @@
         saveSet('cols', collapsed);
       });
     });
-    if (forceExpand) {
-      const el = board.querySelector('.cardwrap[data-task="' + forceExpand + '"]');
-      if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (target) {
+      // arriving from search the card may be far down; otherwise move as little as possible
+      const arrived = new URLSearchParams(window.location.search).has('task');
+      // wait for the rest of init(): on a phone it folds the "Add task" form above
+      setTimeout(function () { target.scrollIntoView({ block: arrived ? 'start' : 'nearest', behavior: 'smooth' }); }, 0);
     }
   }
 
