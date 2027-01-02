@@ -349,5 +349,8 @@
   document.body.addEventListener('htmx:responseError', function (e) {
     const status = e.detail.xhr.status;
     if (status === 403) alert('Request rejected (403). Reload the page and try again.');
+    if (status === 400) {  // the form keeps what was typed; say what is wrong with it
+      try { alert(JSON.parse(e.detail.xhr.responseText).detail); } catch (err) {}
+    }
   });
 })();

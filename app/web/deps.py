@@ -186,14 +186,13 @@ def is_htmx(request: Request) -> bool:
 
 def render(request: Request, template: str, ctx: Optional[dict] = None, status_code: int = 200, db: Optional[Session] = None):
     """Template rendering with the common context (user, boards, csrf)."""
-    from datetime import date as _date
-
     from ..services.boards import ref_for
 
-    context = {"request": request, "csrf_token": csrf_token_for(request), "today": _date.today()}
+    context = {"request": request, "csrf_token": csrf_token_for(request)}
     user = getattr(request.state, "user", None)
     context["user"] = user
     context["local_now"] = clock.local_naive(user)
+    context["today"] = context["local_now"].date()
     if user is not None and db is not None:
         context["boards"] = list_boards_for_user(db, user)
         from ..services.invites import pending_count

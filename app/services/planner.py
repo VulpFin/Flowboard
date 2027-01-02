@@ -4,7 +4,7 @@
 operating on ORM tasks of a single board)."""
 from __future__ import annotations
 from typing import Dict, List, Tuple, Set, Optional
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from ..models import Task
 from .tasks import parse_due as _parse_due
 
@@ -73,10 +73,10 @@ def group_by_context(tasks: List[Task]):
     return d
 
 
-def plan_schedule(tasks: Dict[str, Task], window_minutes: Optional[int] = None, start_context: Optional[str] = None, *, today: Optional[date] = None):
+def plan_schedule(tasks: Dict[str, Task], window_minutes: Optional[int] = None, start_context: Optional[str] = None, *, now: Optional[datetime] = None):
     """`today` is the user's own date: repeating tasks wait for their day."""
-    now = datetime.now()
-    today = today or now.date()
+    now = now or datetime.now()  # the user's own clock, which is how due dates are entered
+    today = now.date()
     ordered = topo_sort_available(tasks)
 
     # real done from DB
