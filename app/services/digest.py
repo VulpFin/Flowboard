@@ -172,9 +172,8 @@ def gather(db: Session, user: User, *, now: Optional[datetime] = None) -> Dict[s
     for t, _b in scheduled:
         cap.add(t)
 
-    now_dt = datetime.now()
     pool = [tb for tb in scheduled if not tb[0].done] or [tb for tb in open_tasks if tb[0].status != "blocked" and not tb[0].is_later(today)]
-    top = max(pool, key=lambda tb: priority_score(tb[0], now_dt)) if pool else None
+    top = max(pool, key=lambda tb: priority_score(tb[0], local_now)) if pool else None
     return {
         "date": today,
         "weekday": schedule_service.WEEKDAYS[today.weekday()],

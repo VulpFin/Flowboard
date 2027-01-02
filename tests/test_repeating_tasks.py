@@ -229,7 +229,7 @@ def _all_days(db, user):
 
 def test_planning_waits_for_the_day(db, alice, board):
     _all_days(db, alice)
-    today = schedule._today()
+    today = clock.local_today(alice)
     friday = today + timedelta(days=5)
     full = _make(db, board, alice, repeat=None, title="Big", estimate_min=60)
     full.scheduled_date = friday
@@ -256,7 +256,7 @@ def test_planning_waits_for_the_day(db, alice, board):
 
 def test_rollover_moves_a_missed_one_once(db, alice, board):
     _all_days(db, alice)
-    today = schedule._today()
+    today = clock.local_today(alice)
     t = _make(db, board, alice, today - timedelta(days=3))
     t.scheduled_date = today - timedelta(days=3)
     schedule.rollover(db, alice, board, today=today)

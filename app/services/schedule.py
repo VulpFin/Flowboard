@@ -193,6 +193,7 @@ class DayCapacity:
     blocks: List[Tuple[int, int, str]] = field(default_factory=list)
     busy_slots: List[Tuple[int, int]] = field(default_factory=list)
     taken: List[Tuple[int, int]] = field(default_factory=list)  # minutes already assigned to tasks
+    gone_min: int = 0  # today only: minutes since midnight that have already passed
 
     # ---- limits ----
     @property
@@ -215,6 +216,8 @@ class DayCapacity:
     def fits(self, t: Task) -> bool:
         if not self.enabled or t.estimate_min > self.free_min:
             return False
+        if self.gone_min and self.find_slot(t.estimate_min) is None:
+            return False  # what is left of today is too short
         return t.energy != "high" or t.estimate_min <= self.free_high_min
 
     # ---- intra-day slots ----
@@ -234,6 +237,8 @@ class DayCapacity:
         duration = max(1, duration)
         step = SLOT_STEP
         s = win_s
+        if self.gone_min > win_s:
+            s += -(-(self.gone_min - win_s) // step) * step
         while s + duration <= win_e:
             if self._is_free(s, s + duration) and (
                 levels is None or all(level_at(self.blocks, m) in levels for m in range(s, s + duration, step))
@@ -291,10 +296,6 @@ def capacity_for(user: User, day: date, sched: Optional[Dict] = None, *, busy: O
         cap.busy_min = int(info.get("minutes") or 0)
         cap.busy_slots = [tuple(x) for x in (info.get("slots") or [])]
     return cap
-
-
-def _today() -> date:
-    return datetime.now().date()
 
 
 # --------------------------------------------------------------------------
@@ -380,12 +381,17 @@ def free_minutes_by_day(db: Session, owner: User, start: date, days: int = 7) ->
 
 
 def rollover(db: Session, user: User, board: Board, *, today: Optional[date] = None) -> int:
-    """Move unfinished tasks scheduled before today to the next day with room."""
+    """Move unfinished tasks scheduled before today to the next day with room.
+    Today is the day of whoever the task belongs to, not of whoever opened the
+    board: a member further east must not move work whose day is not over."""
     sched = load_schedule(user)
     if not sched.get("auto_rollover", True):
         return 0
-    today = today or _today()
-    stale = [t for t in task_service.list_tasks(db, board, include_done=False) if t.scheduled_date and t.scheduled_date < today]
+
+    def day_of(t: Task) -> date:
+        return today or clock.local_today(db.get(User, effective_owner_id(t, board)) or user)
+
+    stale = [t for t in task_service.list_tasks(db, board, include_done=False) if t.scheduled_date and t.scheduled_date < day_of(t)]
     if not stale:
         return 0
     for t in stale:
@@ -429,9 +435,10 @@ def _days_to_try(t: Task, days: List[date], earliest: date) -> List[date]:
 def auto_schedule(db: Session, user: User, board: Board, *, only_ids: Optional[set] = None, today: Optional[date] = None, reschedule_all: bool = False) -> int:
     """Assign `scheduled_date` (+ `scheduled_start`) to open tasks respecting the
     daily capacity, the energy curve and calendar busy time of whoever the task
-    belongs to (its assignee, or the board owner)."""
+    belongs to (its assignee, or the board owner).  Without `today`, planning
+    starts at that person's own clock: not on a day that is over for them, nor
+    at an hour of today that has passed."""
     sched = load_schedule(user)
-    today = today or _today()
     horizon = sched.get("horizon_days", 28)
     tasks = task_service.tasks_by_id(db, board)
     open_tasks = {tid: t for tid, t in tasks.items() if not t.done}
@@ -453,16 +460,19 @@ def auto_schedule(db: Session, user: User, board: Board, *, only_ids: Optional[s
         if owner_id not in caps_by_owner:
             owner = owners.get(owner_id) or db.get(User, owner_id) or user
             owners[owner_id] = owner
-            caps_by_owner[owner_id] = _caps_for_owner(db, owner, today, horizon, moving_ids)
+            now = clock.local_naive(owner)
+            caps_by_owner[owner_id] = caps = _caps_for_owner(db, owner, today or now.date(), horizon, moving_ids)
+            if today is None:
+                caps[now.date()].gone_min = now.hour * 60 + now.minute
         return caps_by_owner[owner_id]
 
-    now = datetime.now()
+    now = clock.local_naive(user)
     candidates.sort(key=lambda t: (t.due_at or datetime.max, -priority_score(t, now)))
     placed = 0
     for t in candidates:
         caps = caps_for(effective_owner_id(t, board))
         # never before dependencies
-        earliest = today
+        earliest = min(caps)
         for dep in t.depends_on:
             d = tasks.get(dep)
             if d is not None and not d.done and d.scheduled_date and d.scheduled_date >= earliest:
@@ -502,7 +512,7 @@ def auto_schedule(db: Session, user: User, board: Board, *, only_ids: Optional[s
 
 def schedule_summary_for_ai(user: User, boards_tasks: List[Task], days: int = 7, *, db: Optional[Session] = None, board: Optional[Board] = None) -> str:
     sched = load_schedule(user)
-    today = _today()
+    today = clock.local_today(user)
     busy = busy_map(db, user, today, days, sched) if db is not None else {}
     lines = ["Work schedule (per day: max minutes / max high-energy minutes):"]
     for i in range(days):

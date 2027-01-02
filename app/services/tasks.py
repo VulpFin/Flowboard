@@ -225,7 +225,7 @@ def update_task(db: Session, board: Board, task: Task, patch: Dict[str, Any], *,
         db.flush()
         log_activity(db, board, task_id=task.id, actor_id=actor_id, actor_kind=actor_kind, action="updated", summary=f"Updated “{task.title}” ({', '.join(changes)})", data=changes)
         if task.done and "status" in changes:
-            _create_next(db, board, task, actor_id=actor_id)
+            _create_next(db, board, task)
         elif changes.get("status", {}).get("from") == "done":
             _withdraw_next(db, board, task)
     return task
@@ -238,6 +238,12 @@ def update_task(db: Session, board: Board, task: Task, patch: Dict[str, Any], *,
 
 def _local_today(db: Session, user_id: Optional[str]) -> date:
     return clock.local_today(db.get(User, user_id) if user_id else None)
+
+
+def _owner_today(db: Session, board: Board, task: Task) -> date:
+    """Today for whoever the task belongs to.  Someone in another time zone can
+    complete or skip it without costing them a day."""
+    return _local_today(db, task.assigned_to_id or board.owner_id)
 
 
 def _set_due_date(task: Task, day: date) -> None:
@@ -278,13 +284,13 @@ def _replace_dependency(tasks: Iterable[Task], old_id: str, new_id: str) -> None
             t.depends_on = [new_id if d == old_id else d for d in t.depends_on]
 
 
-def _create_next(db: Session, board: Board, task: Task, *, actor_id: Optional[str] = None) -> Optional[Task]:
+def _create_next(db: Session, board: Board, task: Task) -> Optional[Task]:
     """Create the occurrence after a completed one.  Call after a flush: on
     SQLite that holds the write lock, so two requests can't both create it."""
     rule = task.repeat_rule
     if rule is None or next_occurrence(db, task) is not None:
         return None
-    today = _local_today(db, actor_id)
+    today = _owner_today(db, board, task)
     anchor = task.repeat_anchor or (task.due_at.date() if task.due_at else today)
     try:
         day = rule.next_after(anchor, max(anchor, today))  # missed days are skipped, not piled up
@@ -332,7 +338,7 @@ def skip_occurrence(db: Session, board: Board, task: Task, *, actor_id: Optional
     rule = task.repeat_rule
     if rule is None or task.done:
         return False
-    today = _local_today(db, actor_id)
+    today = _owner_today(db, board, task)
     anchor = task.repeat_anchor or task.due_at.date()
     try:
         day = rule.next_after(anchor, max(anchor, today - timedelta(days=1)))
@@ -364,7 +370,7 @@ def complete_task(db: Session, board: Board, task: Task, *, actor_id: Optional[s
     db.flush()
     log_activity(db, board, task_id=task.id, actor_id=actor_id, actor_kind=actor_kind, action="completed" if done else "reopened", summary=f"{'Completed' if done else 'Reopened'} “{task.title}”", data=data)
     if done:
-        _create_next(db, board, task, actor_id=actor_id)
+        _create_next(db, board, task)
     else:
         _withdraw_next(db, board, task)
     return task

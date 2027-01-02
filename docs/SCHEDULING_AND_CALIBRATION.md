@@ -34,6 +34,10 @@ window whose energy level matches the task: high-energy work tries high blocks f
 already-placed tasks are treated as occupied. A task that fits no single day is placed on
 the first enabled day and shows as over-capacity rather than being dropped.
 
+*Today* is always the day on the clock of whoever the task belongs to, never the server's
+(`services/clock.py`). Planning for today starts at the current time there, and moves on to
+the next day when what is left of the working window is too short.
+
 Buttons: board → *Auto-schedule* (unscheduled only), schedule page → *Re-plan all*,
 per-card *Set day* (+ time), schedule page *Move*.
 
@@ -68,7 +72,8 @@ the assistant may propose `assigned_to_id`, validated against the board's member
 `rollover(db, user, board)` runs lazily whenever an editor opens the board or the
 schedule page (and via *Roll over now*): unfinished tasks whose day has passed lose their
 day and slot, get `rollover_count += 1`, and are re-placed by `auto_schedule` on the next
-day with room. Turn it off with the *auto rollover* checkbox.
+day with room. A day has passed once it is over for the task's assignee, or the board's owner,
+so a member further east does not move it early. Turn it off with the *auto rollover* checkbox.
 
 ## Repeating tasks
 `tasks.repeat` holds a small subset of an RRULE, parsed by `services/repeats.py`:
@@ -82,7 +87,8 @@ refused, not approximated.
   move to their current occurrence.
 * **Dates.** A repeating task always has a due date; without one it gets the first date of
   the rule. The next date is the first after both `repeat_anchor` (the day the rule gave this
-  occurrence) and today in the time zone of whoever completed it, so missed days are skipped.
+  occurrence) and today in the time zone of the assignee, or else the board's owner, so missed
+  days are skipped.
   Moving the due date of a weekly or monthly task moves only that occurrence; a daily rule
   counts on from the new date.
 * **Undo** deletes the next occurrence, unless it is done or its activity log shows a change.

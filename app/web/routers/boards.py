@@ -133,10 +133,11 @@ def board_make_default(board: Board = Depends(deps.current_board), user: User = 
 def board_schedule(request: Request, background: BackgroundTasks, start: Optional[str] = None, days: int = 7, board: Board = Depends(deps.current_board), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     from datetime import date, timedelta
 
+    today = clock.local_today(user)
     try:
-        start_d = date.fromisoformat(start) if start else date.today()
+        start_d = date.fromisoformat(start) if start else today
     except ValueError:
-        start_d = date.today()
+        start_d = today
     days = max(1, min(days, 28))
     membership = board_service.membership_for(db, board, user)
     can_edit = membership.role_enum.can_edit if membership else False
@@ -159,7 +160,7 @@ def board_schedule(request: Request, background: BackgroundTasks, start: Optiona
             team.append({"name": m["name"], "role": m["role"], "id": m["id"], "days": schedule_service.free_minutes_by_day(db, m["user"], start_d, min(days, 7))})
     return deps.render(request, "boards/schedule.html", {
         "plan": plan, "unscheduled": unscheduled, "start": start_d, "days": days, "can_edit": can_edit, "board_names": board_names,
-        "prev": (start_d - timedelta(days=days)).isoformat(), "next": (start_d + timedelta(days=days)).isoformat(), "today": date.today(),
+        "prev": (start_d - timedelta(days=days)).isoformat(), "next": (start_d + timedelta(days=days)).isoformat(), "today": today,
         "sched": schedule_service.load_schedule(user), "weekdays": schedule_service.WEEKDAYS,
         "members": members, "member_names": {m["id"]: m["name"] for m in members}, "team": team,
     }, db=db)

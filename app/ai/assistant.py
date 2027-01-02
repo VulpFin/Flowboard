@@ -148,9 +148,8 @@ def user_context_block(user: Optional[User], tasks: List[Task], *, db: Optional[
 
 
 def build_messages(board: Board, tasks: List[Task], request_text: str, history: Optional[List[Dict[str, str]]] = None, include_done: bool = False, user: Optional[User] = None, db: Optional[Session] = None) -> List[ChatMessage]:
-    now = datetime.now()
     local_now = clock.local_naive(user)
-    msgs = [ChatMessage(role="system", content=SYSTEM_PROMPT.format(today=now.strftime("%Y-%m-%d"), weekday=now.strftime("%A")))]
+    msgs = [ChatMessage(role="system", content=SYSTEM_PROMPT.format(today=local_now.strftime("%Y-%m-%d"), weekday=local_now.strftime("%A")))]
     stats = task_service.board_stats(tasks, local_now)
     msgs.append(ChatMessage(role="system", content=f"Board: {board.name}. {board.description or ''}\nStats: {json.dumps(stats)}\nTasks (JSON): {serialise_board(tasks, include_done, now=local_now)}"))
     ctx = user_context_block(user, tasks, db=db, board=board)

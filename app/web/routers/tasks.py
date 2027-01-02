@@ -42,9 +42,18 @@ def _repeat_from_form(freq: Optional[str], every: str, days: List[str], month_da
         raise HTTPException(400, str(exc))
 
 
+def _due_from_form(due: Optional[str]) -> Optional[str]:
+    """A date that can't be read is refused.  Dropping it would clear the due
+    date, or give a repeating task another one, without a word."""
+    due = (due or "").strip()
+    if due and task_service.parse_due(due) is None:
+        raise HTTPException(400, f"“{due[:40]}” is not a date. Write the due date as YYYY-MM-DD or YYYY-MM-DD HH:MM.")
+    return due or None
+
+
 @router.post("/tasks", dependencies=[Depends(deps.csrf_protect)])
 def add_task(request: Request, title: str = Form(...), description: str = Form(""), estimate_min: int = Form(30), importance: int = Form(3), due: Optional[str] = Form(None), energy: str = Form("medium"), depends_on: Optional[str] = Form(None), use_ai: Optional[str] = Form(None), use_ai_fields: Optional[str] = Form(None), repeat_freq: Optional[str] = Form(None), repeat_every: str = Form("1"), repeat_days: List[str] = Form([]), repeat_day: str = Form(""), board: Board = Depends(deps.current_board_editor), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
-    data = {"title": title, "description": description, "estimate_min": estimate_min, "importance": importance, "due": due, "energy": energy, "depends_on": (depends_on or "").split()}
+    data = {"title": title, "description": description, "estimate_min": estimate_min, "importance": importance, "due": _due_from_form(due), "energy": energy, "depends_on": (depends_on or "").split()}
     data["repeat"] = _repeat_from_form(repeat_freq, repeat_every, repeat_days, repeat_day)
     ai_error = None
     if use_ai or use_ai_fields:
@@ -256,7 +265,7 @@ def edit_task(request: Request, background: BackgroundTasks, task_id: str, title
     t = task_service.get_task(db, board, task_id)
     if t is None:
         raise HTTPException(404, "Task not found")
-    patch = {"title": title, "description": description, "estimate_min": estimate_min, "importance": importance, "due": due, "energy": energy, "status": status,
+    patch = {"title": title, "description": description, "estimate_min": estimate_min, "importance": importance, "due": _due_from_form(due), "energy": energy, "status": status,
              "contexts": [c.strip() for c in contexts.split(",") if c.strip()] or t.contexts, "depends_on": depends_on.split()}
     if repeat_freq is not None:  # a form without the repeat fields leaves the rule alone
         patch["repeat"] = _repeat_from_form(repeat_freq, repeat_every, repeat_days, repeat_day)
@@ -319,7 +328,7 @@ def clear_all(request: Request, background: BackgroundTasks, board: Board = Depe
 def plan(request: Request, window: Optional[str] = Form(None), start_context: Optional[str] = Form(None), board: Board = Depends(deps.current_board), user: User = Depends(deps.get_current_user), db: Session = Depends(get_db)):
     window_used = task_service.clamp_int(window, 15, 24 * 60, 480)
     tasks = task_service.tasks_by_id(db, board)
-    plan_list, _grouped, total, switches = plan_schedule(tasks, window_minutes=window_used, start_context=start_context or None, today=clock.local_today(user))
+    plan_list, _grouped, total, switches = plan_schedule(tasks, window_minutes=window_used, start_context=start_context or None, now=clock.local_naive(user))
     payload = [{"id": t.id, "title": t.title, "estimate_min": t.estimate_min, "importance": t.importance, "due": t.due, "context": t.primary_context} for t in plan_list]
     return deps.render(request, "boards/_plan.html", {"plan": payload, "total": total, "switches": switches, "window_used": window_used, "start_context": start_context or ""})
 
@@ -331,14 +340,14 @@ def plan_ics(ids: Optional[str] = Query(None), window: Optional[str] = Query(Non
     if ids:
         planned = [tasks[i] for i in ids.split(",") if i in tasks and not tasks[i].done]
     else:
-        planned, _, _, _ = plan_schedule(tasks, window_minutes=window_used, start_context=start_context or None, today=clock.local_today(user))
+        planned, _, _, _ = plan_schedule(tasks, window_minutes=window_used, start_context=start_context or None, now=clock.local_naive(user))
     budget, chosen = 0, []
     for t in planned:
         if budget + t.estimate_min > window_used:
             break
         chosen.append(t)
         budget += t.estimate_min
-    return Response(ics.plan_ics(chosen, board), media_type="text/calendar; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="flowboard-plan-{board.slug}.ics"'})
+    return Response(ics.plan_ics(chosen, board, start=clock.local_naive(user)), media_type="text/calendar; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="flowboard-plan-{board.slug}.ics"'})
 
 
 @router.get("/export.ics")

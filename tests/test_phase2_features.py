@@ -3,13 +3,13 @@
 instructions, new providers, TG11 vault import."""
 import json
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 
 from app.ai.registry import PROVIDERS
 from app.services import boards as board_service
-from app.services import reflections, schedule, tasks as task_service, tutorial
+from app.services import clock, reflections, schedule, tasks as task_service, tutorial
 
 
 def _board(db, user, slug="personal"):
@@ -72,7 +72,8 @@ def test_done_shows_reflection_and_reflect_endpoint(client, db, alice):
     assert page.status_code == 200 and "Reflections recorded" in page.text
 
 
-def test_schedule_capacity_rollover_and_pages(client, db, alice):
+def test_schedule_capacity_rollover_and_pages(client, db, alice, monkeypatch):
+    monkeypatch.setattr(clock, "now_utc", lambda: datetime(2026, 9, 14, 8, tzinfo=timezone.utc))  # the Monday used below
     board = _board(db, alice)
     today = date(2026, 9, 14)  # a Monday
     # Mon: 60 min, Tue: 60 min, Wed off

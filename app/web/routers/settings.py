@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import json
-from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Form, Request
@@ -17,6 +16,7 @@ from ...db import get_db
 from ...models import IdentityLink, User, UserSession
 from ...services import auth as auth_service
 from ...services import boards as board_service
+from ...services import clock
 from ...services import reflections as reflection_service
 from ...services import schedule as schedule_service
 from .. import deps
@@ -68,7 +68,7 @@ def schedule_page(request: Request, user: User = Depends(deps.get_current_user),
     sched = schedule_service.load_schedule(user)
     learned = reflection_service.learned_curve(user)
     declared = {i: schedule_service.declared_blocks(sched["days"][str(i)]) for i in range(7)}
-    learned_preview = schedule_service.learned_blocks(learned.get("levels") or {}, sched["days"][str(date.today().weekday())]) if learned else []
+    learned_preview = schedule_service.learned_blocks(learned.get("levels") or {}, sched["days"][str(clock.local_today(user).weekday())]) if learned else []
     return deps.render(request, "settings/schedule.html", {
         "section": "schedule", "sched": sched, "weekdays": schedule_service.WEEKDAYS,
         "calibration": reflection_service.get_profile(user), "calibration_text": reflection_service.prompt_summary(user),

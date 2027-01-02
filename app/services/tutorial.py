@@ -3,12 +3,13 @@
 """Seeds a "Getting started" board that teaches the app by being used."""
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 
 from sqlalchemy.orm import Session
 
 from ..models import Board, Task, User
 from . import boards as board_service
+from . import clock
 from . import tasks as task_service
 
 TUTORIAL_TASKS = [
@@ -33,7 +34,7 @@ def seed_tutorial(db: Session, user: User, *, force: bool = False) -> Board:
         if existing:
             return existing[0]
     board = board_service.create_board(db, user, name="Getting started", description="A guided tour of Flowboard — complete the tasks in order.", icon="🎓", color="#5cdfb7")
-    today = date.today()
+    today = clock.local_today(user)
     ids = {}
     for i, (title, desc, est, imp, energy, ctx, day_offset, _) in enumerate(TUTORIAL_TASKS):
         t = task_service.create_task(db, board, {"title": title, "description": desc, "estimate_min": est, "importance": imp, "energy": energy, "contexts": ctx, "manual_order": i, "due": (today + timedelta(days=day_offset + 1)).isoformat() if day_offset else None}, actor_kind="system")
